@@ -1,0 +1,60 @@
+@import url('https://banglawebfonts.pages.dev/css/aikya.css');
+@import "tailwindcss";
+
+@layer base {
+  * {
+    font-family: 'Aikya', 'Hind Siliguri', 'Poppins', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0d0d17;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(245, 158, 11, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 158, 11, 0.6);
+}
+
+@keyframes marquee {
+  0% { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+
+.animate-marquee {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee 25s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes eq-bounce {
+  0% { height: 4px; }
+  100% { height: 20px; }
+}
+
+.eq-bar {
+  width: 4px;
+  border-radius: 2px;
+  background: #00d2ff;
+  height: 4px;
+}
+
+.eq-animated-1 { animation: eq-bounce 0.8s ease-in-out infinite alternate; }
+.eq-animated-2 { animation: eq-bounce 0.8s ease-in-out infinite alternate 0.15s; }
+.eq-animated-3 { animation: eq-bounce 0.8s ease-in-out infinite alternate 0.3s; }
+.eq-animated-4 { animation: eq-bounce 0.8s ease-in-out infinite alternate 0.45s; }
+.eq-animated-5 { animation: eq-bounce 0.8s ease-in-out infinite alternate 0.2s; }
+.eq-animated-6 { animation: eq-bounce 0.8s ease-in-out infinite alternate 0.35s; }
+

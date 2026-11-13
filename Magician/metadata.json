@@ -1,0 +1,6 @@
+{
+  "name": "Shahani Rajib Official App",
+  "description": "শাহানী রাজীব (Shahani Rajib) - Official App. কবি, পলিম্যাথ, রুবিক্স কিউব ও ম্যাজিক শিল্পী শাহানী রাজীবের কবিতা সমগ্র, ভিডিও, ক্যারিয়ার ও সৃষ্টিশীল প্ল্যাটফর্ম।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

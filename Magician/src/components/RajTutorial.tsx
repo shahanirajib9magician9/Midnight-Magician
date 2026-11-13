@@ -1,0 +1,5610 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  collection,
+  onSnapshot,
+  setDoc,
+  deleteDoc,
+  doc,
+  query,
+  getDocs,
+} from 'firebase/firestore';
+import {
+  db,
+  testConnection,
+  handleFirestoreError,
+  OperationType,
+  initWorkspaceAuth,
+  connectGoogleWorkspace,
+  getWorkspaceAccessToken,
+  clearWorkspaceAccessToken,
+} from '../firebase';
+import {
+  uploadImageToDriveFolder,
+  fetchGoogleContacts,
+  parseVcfContacts,
+  GoogleContactEntry,
+} from '../utils/googleWorkspace';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  formatImageUrl,
+  getEmbedPdfUrl,
+  getDocsViewerEmbedUrl,
+  getDownloadPdfUrl,
+  getDriveDirectViewUrl,
+  extractDriveId,
+  extractFacebookHandle,
+  detectVideoPlatform,
+  getVideoEmbedData,
+  extractUrlFromInput,
+} from '../utils/urlHelper';
+import { KhosraNotepad } from './KhosraNotepad';
+import { SafeImage } from './SafeImage';
+import { GimmickPage } from './GimmickPage';
+// @ts-ignore
+import html2pdf from 'html2pdf.js';
+import './RSPlayer.css';
+
+export interface TutorialVideo {
+  id: string; // doc ID or youtubeId
+  name: string;
+  youtubeId: string;
+  videoUrl?: string;
+  platform?: string;
+  folder: string;
+  description?: string;
+  createdAt?: string;
+}
+
+export interface FolderItem {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt?: string;
+}
+
+export interface TutorialBook {
+  id: string;
+  name: string;
+  author?: string;
+  url: string;
+  coverImage?: string;
+  folder: string;
+  description?: string;
+  createdAt?: string;
+}
+
+export interface CoAdminItem {
+  id: string;
+  email: string;
+  password: string;
+  note?: string;
+  createdAt?: string;
+}
+
+export interface MagicianContact {
+  id: string;
+  name: string;
+  photo: string;
+  phone: string;
+  email: string;
+  facebook: string;
+  youtube: string;
+  website: string;
+  otherInfo: string;
+  createdAt?: string;
+}
+
+const initialDefaultContacts: MagicianContact[] = [
+  {
+    id: 'shahani_rajib',
+    name: 'শাহানী রাজীব',
+    photo: '/assets/aistudio/Raj.T_eaa2791c.png',
+    phone: '+8801700000000',
+    email: 'rajibshahani9@gmail.com',
+    facebook: 'https://www.facebook.com/shahani.rajib/',
+    youtube: 'https://www.youtube.com/channel/UCgCBzrKC1BvLB5NxVSXw_kA',
+    website: 'https://sites.google.com/view/shahani9/home',
+    otherInfo: 'প্রখ্যাত ম্যাজিসিয়ান, মেন্টালিস্ট ও লেখক।',
+    createdAt: '২০২৬-১১-০৫',
+  },
+  {
+    id: 'jewel_aich',
+    name: 'জুয়েল আইচ',
+    photo: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
+    phone: '+8801800000000',
+    email: 'jewelaich@gmail.com',
+    facebook: 'https://www.facebook.com/jewelaich.official',
+    youtube: 'https://www.youtube.com/results?search_query=jewel+aich',
+    website: 'https://en.wikipedia.org/wiki/Jewel_Aich',
+    otherInfo: 'বাংলাদেশের কিংবদন্তি ম্যাজিসিয়ান ও সাংস্কৃতিক ব্যক্তিত্ব।',
+    createdAt: '২০২৬-১১-০৫',
+  },
+];
+
+const OWNER_EMAIL = 'rajib.matador@gmail.com';
+const OWNER_PASSWORD = 'R@j01923#';
+
+const initialDefaultVideos: TutorialVideo[] = [
+  { id: 'TDK_gm1Flyk', name: 'ব্যাগ', youtubeId: 'TDK_gm1Flyk', folder: 'শাহানী রাজীব' },
+  { id: 'g0Bl1WA3BXw', name: 'বুক', youtubeId: 'g0Bl1WA3BXw', folder: 'শাহানী রাজীব' },
+];
+
+const initialDefaultFolders: FolderItem[] = [
+  { id: 'শাহানী_রাজীব', name: 'শাহানী রাজীব', description: 'শাহানী রাজীব এর বিশেষ উপস্থাপনা ও টিউটোরিয়াল' },
+];
+
+const initialDefaultBooks: TutorialBook[] = [
+  {
+    id: 'midnight_magician_rajib',
+    name: 'Midnight Magician',
+    author: 'শাহানী রাজীব',
+    url: '/assets/aistudio/Midnight_Magician_By_Shahani_Rajib_78028e2e.pdf',
+    folder: 'শাহানী রাজীব',
+    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
+    createdAt: '২০২৬-১১-০৫',
+  },
+  {
+    id: 'telepathic_sketchbook_rajib',
+    name: 'Telepathic SketchBook',
+    author: 'শাহানী রাজীব',
+    url: '/assets/aistudio/Telepathic_SketchBook_merged_90dc97ab.pdf',
+    folder: 'শাহানী রাজীব',
+    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
+    createdAt: '২০২৬-১১-০৫',
+  },
+  {
+    id: 'pi_test_rajib',
+    name: 'পাই টেস্ট',
+    author: 'শাহানী রাজীব',
+    url: '/assets/aistudio/Pi_Test_without_Cover_03d24ca1.pdf',
+    folder: 'শাহানী রাজীব',
+    description: 'শাহানী রাজীব রচিত গণিত ও ম্যাজিক ভিত্তিক বিশেষ গবেষণাধর্মী ই-বুক।',
+    createdAt: '২০২৬-১১-০৫',
+  },
+  {
+    id: '52_amazing_card_tricks',
+    name: '52 Amazing Card Tricks',
+    author: 'W.F. Steele',
+    url: '/assets/aistudio/52_amazing_card_tricks_ef84c1e9.pdf',
+    folder: 'ম্যাজিক বই',
+    description: 'ক্লাসিক কার্ড ম্যাজিক ট্রিকস ও টেকনিকের জনপ্রিয় গাইড বই।',
+    createdAt: '২০২৬-11-05',
+  },
+];
+
+const initialDefaultBookFolders: FolderItem[] = [
+  {
+    id: 'শাহানী_রাজীব_বই',
+    name: 'শাহানী রাজীব',
+    description: 'শাহানী রাজীব রচিত প্রকাশিত ই-বুক ও গবেষণাপত্র সমগ্র',
+  },
+  {
+    id: 'ম্যাজিক_বই',
+    name: 'ম্যাজিক বই',
+    description: 'বিশ্বখ্যাত ম্যাজিক, কার্ড ট্রিকস ও মেন্টালিজম বই সমগ্র',
+  },
+];
+
+const SOCIAL_ITEMS = [
+  {
+    name: 'Facebook',
+    icon: 'fa-brands fa-facebook-f',
+    url: 'https://www.facebook.com/shahani.rajib/',
+    color: 'hover:text-[#1877f2] hover:border-[#1877f2]/50',
+  },
+  {
+    name: 'YouTube',
+    icon: 'fa-brands fa-youtube',
+    url: 'https://www.youtube.com/channel/UCgCBzrKC1BvLB5NxVSXw_kA',
+    color: 'hover:text-[#ff0000] hover:border-[#ff0000]/50',
+  },
+  {
+    name: 'LinkedIn',
+    icon: 'fa-brands fa-linkedin-in',
+    url: 'http://www.linkedin.com/in/rajib-shahani-131088',
+    color: 'hover:text-[#0a66c2] hover:border-[#0a66c2]/50',
+  },
+  {
+    name: 'WhatsApp',
+    icon: 'fa-brands fa-whatsapp',
+    url: 'https://chatwith.io/s/raj-5',
+    color: 'hover:text-[#25d366] hover:border-[#25d366]/50',
+  },
+  {
+    name: 'Instagram',
+    icon: 'fa-brands fa-instagram',
+    url: 'https://www.instagram.com/shahani_rajib/',
+    color: 'hover:text-[#e4405f] hover:border-[#e4405f]/50',
+  },
+  {
+    name: 'Twitter (X)',
+    icon: 'fa-brands fa-twitter',
+    url: 'https://twitter.com/RajibShahani9',
+    color: 'hover:text-white hover:border-white/50',
+  },
+  {
+    name: 'Website',
+    icon: 'fa-solid fa-globe',
+    url: 'https://sites.google.com/view/shahani9/home',
+    color: 'hover:text-[#00d2ff] hover:border-[#00d2ff]/50',
+  },
+  {
+    name: 'Email',
+    icon: 'fa-solid fa-envelope',
+    url: 'mailto:rajibshahani9@gmail.com',
+    color: 'hover:text-[#ea4335] hover:border-[#ea4335]/50',
+  },
+];
+
+type AuthRole = 'none' | 'main_admin' | 'co_admin';
+type ActiveTab = 'videos' | 'books' | 'drafts' | 'contacts' | 'gimmick';
+
+export const RajTutorial: React.FC = () => {
+  // Main Tab State (Videos vs Books vs Drafts vs Contacts vs Gimmick)
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get('tab');
+      if (t === 'khosra' || t === 'drafts') return 'drafts';
+      if (t === 'books') return 'books';
+      if (t === 'contacts') return 'contacts';
+      if (t === 'gimmick') return 'gimmick';
+    } catch {
+      // ignore
+    }
+    return 'videos';
+  });
+  const [gimmickAddSignal, setGimmickAddSignal] = useState(0);
+
+  // Authentication Role State
+  const [authRole, setAuthRole] = useState<AuthRole>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_role');
+      if (saved === 'main_admin' || saved === 'co_admin') return saved;
+    } catch {
+      // ignore
+    }
+    return 'none';
+  });
+
+  const [loggedInEmail, setLoggedInEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem('raj_tutorial_email') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Header Dropdown Menu State
+  const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+
+  // Login Modal States
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [loginEmail, setLoginEmail] = useState(OWNER_EMAIL);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
+  // Co-Admin Management Modal States (Main Admin Only)
+  const [isCoAdminModalOpen, setIsCoAdminModalOpen] = useState(false);
+  const [coAdmins, setCoAdmins] = useState<CoAdminItem[]>([]);
+  const [newCoAdminEmail, setNewCoAdminEmail] = useState('');
+  const [newCoAdminPassword, setNewCoAdminPassword] = useState('');
+  const [newCoAdminNote, setNewCoAdminNote] = useState('');
+  const [showNewCoAdminPass, setShowNewCoAdminPass] = useState(false);
+  const [coAdminFormError, setCoAdminFormError] = useState('');
+
+  // Toast notification
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // ======================== VIDEO STATES ========================
+  const [videos, setVideos] = useState<TutorialVideo[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_videos');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(
+            (v: TutorialVideo) =>
+              v.folder !== 'তারানাথ তান্ত্রিক' &&
+              v.name !== 'দেবদর্শন' &&
+              v.name !== 'ব্রজভূষণের বিশ্বাস প্রাপ্তি'
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return initialDefaultVideos;
+  });
+
+  const [folders, setFolders] = useState<FolderItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_folders_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter((f: FolderItem) => f.name !== 'তারানাথ তান্ত্রিক');
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return initialDefaultFolders;
+  });
+
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const currentVideoIdRef = useRef<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentFilter, setCurrentFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isShuffle, setIsShuffle] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<'normal' | 'repeat-all' | 'repeat-one'>('normal');
+
+  // Video Modals
+  const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderDesc, setNewFolderDesc] = useState('');
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editFolderName, setEditFolderName] = useState('');
+  const [editFolderDesc, setEditFolderDesc] = useState('');
+
+  const [isAddTrackModalOpen, setIsAddTrackModalOpen] = useState(false);
+  const [addMode, setAddMode] = useState<'single' | 'bulk'>('single');
+  const [modalSelectedFolder, setModalSelectedFolder] = useState('');
+  const [singleTrackName, setSingleTrackName] = useState('');
+  const [singleTrackUrl, setSingleTrackUrl] = useState('');
+  const [singleTrackDesc, setSingleTrackDesc] = useState('');
+  const [bulkTrackText, setBulkTrackText] = useState('');
+
+  // Edit Video Modal
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editTrackId, setEditTrackId] = useState<string | null>(null);
+  const [editTrackName, setEditTrackName] = useState('');
+  const [editTrackUrl, setEditTrackUrl] = useState('');
+  const [editTrackFolder, setEditTrackFolder] = useState('');
+  const [editTrackDesc, setEditTrackDesc] = useState('');
+
+  // Delete Video Confirmation Modal (replaces window.confirm which can fail in iframe)
+  const [trackToDelete, setTrackToDelete] = useState<TutorialVideo | null>(null);
+  const [isDeletingTrack, setIsDeletingTrack] = useState(false);
+
+  // ======================== PWA HOOK & STATES ========================
+  const { isInstallable, isInstalled, isIOS, installApp } = usePWAInstall();
+  const [isIOSInstallModalOpen, setIsIOSInstallModalOpen] = useState(false);
+
+  // ======================== BOOKS STATES ========================
+  const [books, setBooks] = useState<TutorialBook[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_books_v3');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((b: TutorialBook) =>
+            b.folder === 'শাহানী রাজীব' ? { ...b, folder: 'ম্যাজিক বই' } : b
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return initialDefaultBooks;
+  });
+
+  const [bookFolders, setBookFolders] = useState<FolderItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_book_folders_v3');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const filtered = parsed.filter(
+            (bf: FolderItem) =>
+              bf.name !== 'শাহানী রাজীব' &&
+              bf.id !== 'শাহানী_রাজীব_বই' &&
+              bf.id !== 'শাহানী_রাজীব'
+          );
+          if (filtered.length > 0) return filtered;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return initialDefaultBookFolders;
+  });
+
+  const [currentBookIndex, setCurrentBookIndex] = useState(0);
+  const [currentBookFilter, setCurrentBookFilter] = useState('all');
+  const [bookSearchQuery, setBookSearchQuery] = useState('');
+
+  // Reader & Cover View Modals
+  const [isFullscreenReaderOpen, setIsFullscreenReaderOpen] = useState(false);
+  const [bookViewerMode, setBookViewerMode] = useState<'drive' | 'docs'>('drive');
+  const [coverPreviewModalImage, setCoverPreviewModalImage] = useState<string | null>(null);
+
+  // Book Modals
+  const [isAddBookModalOpen, setIsAddBookModalOpen] = useState(false);
+  const [newBookName, setNewBookName] = useState('');
+  const [newBookAuthor, setNewBookAuthor] = useState('');
+  const [newBookUrl, setNewBookUrl] = useState('');
+  const [newBookCoverImage, setNewBookCoverImage] = useState('');
+  const [newBookFolder, setNewBookFolder] = useState('');
+  const [newBookDesc, setNewBookDesc] = useState('');
+
+  const [isEditBookModalOpen, setIsEditBookModalOpen] = useState(false);
+  const [editBookId, setEditBookId] = useState<string | null>(null);
+  const [editBookName, setEditBookName] = useState('');
+  const [editBookAuthor, setEditBookAuthor] = useState('');
+  const [editBookUrl, setEditBookUrl] = useState('');
+  const [editBookCoverImage, setEditBookCoverImage] = useState('');
+  const [editBookFolder, setEditBookFolder] = useState('');
+  const [editBookDesc, setEditBookDesc] = useState('');
+
+  const [isBookFolderModalOpen, setIsBookFolderModalOpen] = useState(false);
+  const [newBookFolderName, setNewBookFolderName] = useState('');
+  const [newBookFolderDesc, setNewBookFolderDesc] = useState('');
+  const [editingBookFolderId, setEditingBookFolderId] = useState<string | null>(null);
+  const [editingBookFolderOldName, setEditingBookFolderOldName] = useState<string>('');
+  const [editBookFolderNameVal, setEditBookFolderNameVal] = useState('');
+  const [editBookFolderDescVal, setEditBookFolderDescVal] = useState('');
+
+  // ======================== CONTACTS STATES ========================
+  const [contacts, setContacts] = useState<MagicianContact[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_tutorial_contacts_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return initialDefaultContacts;
+  });
+
+  const [contactSearchQuery, setContactSearchQuery] = useState('');
+  const [selectedContactId, setSelectedContactId] = useState<string>('');
+  const [activeCardContactId, setActiveCardContactId] = useState<string | null>(null);
+  const [isContactDropdownOpen, setIsContactDropdownOpen] = useState(false);
+
+  const [isAddContactModalOpen, setIsAddContactModalOpen] = useState(false);
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactPhoto, setNewContactPhoto] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
+  const [newContactEmail, setNewContactEmail] = useState('');
+  const [newContactFacebook, setNewContactFacebook] = useState('');
+  const [newContactYoutube, setNewContactYoutube] = useState('');
+  const [newContactWebsite, setNewContactWebsite] = useState('');
+  const [newContactOtherInfo, setNewContactOtherInfo] = useState('');
+
+  const [isEditContactModalOpen, setIsEditContactModalOpen] = useState(false);
+  const [editContactId, setEditContactId] = useState<string | null>(null);
+  const [editContactName, setEditContactName] = useState('');
+  const [editContactPhoto, setEditContactPhoto] = useState('');
+  const [editContactPhone, setEditContactPhone] = useState('');
+  const [editContactEmail, setEditContactEmail] = useState('');
+  const [editContactFacebook, setEditContactFacebook] = useState('');
+  const [editContactYoutube, setEditContactYoutube] = useState('');
+  const [editContactWebsite, setEditContactWebsite] = useState('');
+  const [editContactOtherInfo, setEditContactOtherInfo] = useState('');
+
+  // Google Drive Image Upload & Phone/Google Contact Picker States
+  const [workspaceToken, setWorkspaceToken] = useState<string | null>(() => getWorkspaceAccessToken());
+  const [workspaceUserEmail, setWorkspaceUserEmail] = useState<string>('');
+  const [isConnectingWorkspace, setIsConnectingWorkspace] = useState(false);
+  const [isUploadingDrivePhoto, setIsUploadingDrivePhoto] = useState(false);
+  const [driveUploadTarget, setDriveUploadTarget] = useState<'add' | 'edit'>('add');
+  const [pendingContactDriveFile, setPendingContactDriveFile] = useState<File | null>(null);
+  const [contactDriveUploadError, setContactDriveUploadError] = useState<string | null>(null);
+  const drivePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [phoneContactsList, setPhoneContactsList] = useState<GoogleContactEntry[]>([]);
+  const [isLoadingPhoneContacts, setIsLoadingPhoneContacts] = useState(false);
+  const [isPhonePickerOpen, setIsPhonePickerOpen] = useState<'add' | 'edit' | null>(null);
+  const [phonePickerSearch, setPhonePickerSearch] = useState('');
+  const vcfInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsub = initWorkspaceAuth(
+      (user, token) => {
+        setWorkspaceToken(token);
+        setWorkspaceUserEmail(user.email || '');
+      },
+      () => {
+        setWorkspaceToken(null);
+        setWorkspaceUserEmail('');
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  function getFacebookAvatar(fbUrl: string, providedPhoto: string): string {
+    if (providedPhoto && providedPhoto.trim().startsWith('http')) {
+      return formatImageUrl(providedPhoto.trim());
+    }
+    const fbHandle = extractFacebookHandle(fbUrl) || extractFacebookHandle(providedPhoto);
+    if (fbHandle) {
+      return `https://unavatar.io/facebook/${fbHandle}`;
+    }
+    return providedPhoto ? formatImageUrl(providedPhoto) : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=300&auto=format&fit=crop&q=80';
+  }
+
+  // Listen to Firestore 'contacts' collection in real-time
+  useEffect(() => {
+    const cRef = collection(db, 'contacts');
+    const q = query(cRef);
+    const unsubscribe = onSnapshot(
+      q,
+      async (snapshot) => {
+        if (!snapshot.empty) {
+          const list: MagicianContact[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              name: data.name || 'ম্যাজিসিয়ান',
+              photo: data.photo || '',
+              phone: data.phone || '',
+              email: data.email || '',
+              facebook: data.facebook || '',
+              youtube: data.youtube || '',
+              website: data.website || '',
+              otherInfo: data.otherInfo || '',
+              createdAt: data.createdAt || '',
+            });
+          });
+          setContacts(list);
+          if (list.length > 0 && !selectedContactId) {
+            setSelectedContactId(list[0].id);
+          }
+          try {
+            localStorage.setItem('raj_tutorial_contacts_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+        } else {
+          try {
+            for (const c of initialDefaultContacts) {
+              await setDoc(doc(db, 'contacts', c.id), {
+                name: c.name,
+                photo: c.photo,
+                phone: c.phone,
+                email: c.email,
+                facebook: c.facebook,
+                youtube: c.youtube,
+                website: c.website,
+                otherInfo: c.otherInfo,
+                createdAt: c.createdAt,
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'contacts');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const resetWorkspaceToken = () => {
+    clearWorkspaceAccessToken();
+    setWorkspaceToken(null);
+    setWorkspaceUserEmail('');
+  };
+
+  const ensureWorkspaceToken = async (forceRefresh = false): Promise<string | null> => {
+    if (forceRefresh) {
+      resetWorkspaceToken();
+    } else {
+      const existing = workspaceToken || getWorkspaceAccessToken();
+      if (existing) return existing;
+    }
+    setIsConnectingWorkspace(true);
+    try {
+      const { user, accessToken } = await connectGoogleWorkspace();
+      setWorkspaceToken(accessToken);
+      setWorkspaceUserEmail(user.email || '');
+      return accessToken;
+    } catch (error) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'auth/popup-blocked') {
+        console.warn('Google sign-in popup blocked by browser:', code);
+        showToast('ব্রাউজারে পপআপ ব্লক করা আছে! পপআপ Allow করে আবার "Sign in with Google" বাটনে ক্লিক করুন।');
+      } else if (code === 'auth/unauthorized-domain') {
+        console.warn('Unauthorized auth domain:', code);
+        showToast('এই ডোমেইনটি Firebase Auth-এ অনুমোদিত নয়।');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        console.warn('Google sign-in popup closed by user:', code);
+        showToast('Google সাইন-ইন পপআপ বন্ধ করা হয়েছে।');
+      } else {
+        console.warn('Google connection failed:', error);
+        showToast('Google অ্যাকাউন্ট সংযোগ বাতিল হয়েছে বা ব্যর্থ হয়েছে।');
+      }
+      return null;
+    } finally {
+      setIsConnectingWorkspace(false);
+    }
+  };
+
+  const performContactDriveUpload = async (file: File, token: string, target: 'add' | 'edit') => {
+    setIsUploadingDrivePhoto(true);
+    setContactDriveUploadError(null);
+    try {
+      const { shareUrl } = await uploadImageToDriveFolder(file, token);
+      if (target === 'add') {
+        setNewContactPhoto(shareUrl);
+      } else {
+        setEditContactPhoto(shareUrl);
+      }
+      setPendingContactDriveFile(null);
+      showToast('ছবি ড্রাইভে আপলোড হয়েছে এবং ছবির লিংক অটোমেটিক যুক্ত হয়েছে!');
+    } catch (error) {
+      console.error('Drive upload failed:', error);
+      const errWithStatus = error as Error & { status?: number };
+      if (errWithStatus?.status === 401) {
+        resetWorkspaceToken();
+        setPendingContactDriveFile(file);
+        setContactDriveUploadError('Google সেশন মেয়াদ শেষ হয়েছে। নিচের "Google দিয়ে আপলোড সম্পন্ন করুন" বাটনে ক্লিক করে পুনরায় অনুমোদন দিন।');
+      } else if (errWithStatus?.status === 403) {
+        setPendingContactDriveFile(file);
+        setContactDriveUploadError('Google Drive অনুমতি পাওয়া যায়নি (403)। অনুগ্রহ করে Google সাইন-ইনে Drive অনুমতি টিক দিয়ে আবার চেষ্টা করুন।');
+      } else {
+        setPendingContactDriveFile(file);
+        setContactDriveUploadError('ড্রাইভে ছবি আপলোড ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+      }
+      showToast('ড্রাইভে ছবি আপলোড করতে সমস্যা হয়েছে।');
+    } finally {
+      setIsUploadingDrivePhoto(false);
+    }
+  };
+
+  const handleConnectAndUploadContactDrive = async (target: 'add' | 'edit') => {
+    setDriveUploadTarget(target);
+    setContactDriveUploadError(null);
+    const shouldForceRefresh = !workspaceToken && !getWorkspaceAccessToken();
+    const token = await ensureWorkspaceToken(shouldForceRefresh);
+    if (!token) {
+      setContactDriveUploadError('Google অ্যাকাউন্ট সংযুক্ত হয়নি। পপআপ ব্লক থাকলে Allow করুন অথবা আবার চেষ্টা করুন।');
+      return;
+    }
+    if (pendingContactDriveFile) {
+      await performContactDriveUpload(pendingContactDriveFile, token, target);
+    }
+  };
+
+  const handleDrivePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setContactDriveUploadError(null);
+
+    const existingToken = workspaceToken || getWorkspaceAccessToken();
+    if (existingToken) {
+      await performContactDriveUpload(file, existingToken, driveUploadTarget);
+      return;
+    }
+
+    // Do NOT invoke signInWithPopup inside <input type="file"> onChange — browsers block popups after OS file dialog closes.
+    // Queue the file and let the user click the direct "Google দিয়ে আপলোড সম্পন্ন করুন" button cleanly.
+    setPendingContactDriveFile(file);
+    setContactDriveUploadError(`"${file.name}" নির্বাচিত হয়েছে — আপলোড সম্পন্ন করতে পাশের "Google দিয়ে আপলোড সম্পন্ন করুন" বাটনে ক্লিক করুন।`);
+    showToast('ছবি নির্বাচিত হয়েছে! আপলোড করতে Google বাটনে ক্লিক করুন।');
+  };
+
+  const handleLoadGoogleContacts = async () => {
+    const token = await ensureWorkspaceToken(false);
+    if (!token) return;
+    setIsLoadingPhoneContacts(true);
+    try {
+      const list = await fetchGoogleContacts(token);
+      setPhoneContactsList(list);
+      if (list.length === 0) {
+        showToast('গুগল কন্টাক্টে কোনো ফোন নম্বর পাওয়া যায়নি।');
+      } else {
+        showToast(`${list.length}টি মোবাইল নম্বর লোড হয়েছে!`);
+      }
+    } catch (error) {
+      console.error('Failed to fetch Google contacts:', error);
+      if (error instanceof Error && error.message.includes('(401)')) {
+        resetWorkspaceToken();
+        showToast('Google সেশন মেয়াদ শেষ হয়েছে। আবার Sign in with Google করুন।');
+      } else {
+        showToast('কন্টাক্ট লিস্ট লোড করতে সমস্যা হয়েছে।');
+      }
+    } finally {
+      setIsLoadingPhoneContacts(false);
+    }
+  };
+
+  const handleNativeDeviceContactPick = async (target: 'add' | 'edit') => {
+    const nav = navigator as unknown as {
+      contacts?: {
+        select: (props: string[], opts?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[]; email?: string[] }>>;
+      };
+    };
+    if (nav.contacts && typeof nav.contacts.select === 'function') {
+      try {
+        const picked = await nav.contacts.select(['name', 'tel', 'email'], { multiple: false });
+        if (picked && picked[0]) {
+          const entry = picked[0];
+          const tel = entry.tel?.[0]?.trim() || '';
+          const cname = entry.name?.[0]?.trim() || '';
+          const cemail = entry.email?.[0]?.trim() || '';
+          if (target === 'add') {
+            if (tel) setNewContactPhone(tel);
+            if (cname && !newContactName.trim()) setNewContactName(cname);
+            if (cemail && !newContactEmail.trim()) setNewContactEmail(cemail);
+          } else {
+            if (tel) setEditContactPhone(tel);
+            if (cname && !editContactName.trim()) setEditContactName(cname);
+            if (cemail && !editContactEmail.trim()) setEditContactEmail(cemail);
+          }
+          setIsPhonePickerOpen(null);
+          showToast('ফোন কন্টাক্ট থেকে নম্বর যুক্ত হয়েছে!');
+          return;
+        }
+      } catch {
+        // User cancelled or browser rejected
+      }
+    }
+    setIsPhonePickerOpen(target);
+  };
+
+  const handleVcfFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseVcfContacts(text);
+      if (parsed.length > 0) {
+        setPhoneContactsList((prev) => {
+          const merged = [...parsed, ...prev];
+          const seen = new Set<string>();
+          return merged.filter((item) => {
+            const key = `${item.name}|${item.phone}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+        });
+        showToast(`${parsed.length}টি নম্বর কন্টাক্ট ফাইল থেকে যুক্ত হয়েছে!`);
+      } else {
+        showToast('এই ফাইলে কোনো মোবাইল নম্বর পাওয়া যায়নি।');
+      }
+    } catch {
+      showToast('VCF ফাইল পড়তে সমস্যা হয়েছে।');
+    }
+  };
+
+  const handleSelectPickedContact = (entry: GoogleContactEntry, target: 'add' | 'edit') => {
+    if (target === 'add') {
+      setNewContactPhone(entry.phone);
+      if (!newContactName.trim() && entry.name && entry.name !== entry.phone) {
+        setNewContactName(entry.name);
+      }
+      if (!newContactEmail.trim() && entry.email) {
+        setNewContactEmail(entry.email);
+      }
+    } else {
+      setEditContactPhone(entry.phone);
+      if (!editContactName.trim() && entry.name && entry.name !== entry.phone) {
+        setEditContactName(entry.name);
+      }
+      if (!editContactEmail.trim() && entry.email) {
+        setEditContactEmail(entry.email);
+      }
+    }
+    setIsPhonePickerOpen(null);
+    setPhonePickerSearch('');
+  };
+
+  const availablePhoneChoices = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: GoogleContactEntry[] = [];
+    phoneContactsList.forEach((item) => {
+      const key = item.phone.trim();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        combined.push(item);
+      }
+    });
+    contacts.forEach((c) => {
+      const key = (c.phone || '').trim();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        combined.push({
+          id: `saved_${c.id}`,
+          name: c.name,
+          phone: key,
+          email: c.email || '',
+          photo: c.photo || '',
+        });
+      }
+    });
+    const q = phonePickerSearch.trim().toLowerCase();
+    if (!q) return combined;
+    return combined.filter(
+      (c) => c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q)
+    );
+  }, [phoneContactsList, contacts, phonePickerSearch]);
+
+  const handleAddContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasAdminPrivilege) return;
+    const name = newContactName.trim();
+    if (!name) {
+      alert('ম্যাজিসিয়ানের নাম দিন!');
+      return;
+    }
+    const fb = newContactFacebook.trim();
+    const photo = getFacebookAvatar(fb, newContactPhoto.trim());
+    const docId = 'contact_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+
+    const newContact: MagicianContact = {
+      id: docId,
+      name,
+      photo,
+      phone: newContactPhone.trim(),
+      email: newContactEmail.trim(),
+      facebook: fb,
+      youtube: newContactYoutube.trim(),
+      website: newContactWebsite.trim(),
+      otherInfo: newContactOtherInfo.trim(),
+      createdAt: new Date().toLocaleDateString('bn-BD'),
+    };
+
+    // Instant optimistic UI update
+    setContacts((prev) => [newContact, ...prev]);
+    setSelectedContactId(docId);
+    setIsAddContactModalOpen(false);
+    setIsPhonePickerOpen(null);
+    showToast(`"${name}" কন্টাক্ট দ্রুত সংরক্ষণ করা হয়েছে!`);
+
+    // Reset form
+    setNewContactName('');
+    setNewContactPhoto('');
+    setNewContactPhone('');
+    setNewContactEmail('');
+    setNewContactFacebook('');
+    setNewContactYoutube('');
+    setNewContactWebsite('');
+    setNewContactOtherInfo('');
+
+    // Async write to Firestore
+    try {
+      await setDoc(doc(db, 'contacts', docId), {
+        name: newContact.name,
+        photo: newContact.photo,
+        phone: newContact.phone,
+        email: newContact.email,
+        facebook: newContact.facebook,
+        youtube: newContact.youtube,
+        website: newContact.website,
+        otherInfo: newContact.otherInfo,
+        createdAt: newContact.createdAt,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'contacts');
+    }
+  };
+
+  const openEditContactModal = (c: MagicianContact) => {
+    if (!hasAdminPrivilege) return;
+    setEditContactId(c.id);
+    setEditContactName(c.name);
+    setEditContactPhoto(c.photo);
+    setEditContactPhone(c.phone);
+    setEditContactEmail(c.email);
+    setEditContactFacebook(c.facebook);
+    setEditContactYoutube(c.youtube);
+    setEditContactWebsite(c.website);
+    setEditContactOtherInfo(c.otherInfo || '');
+    setIsEditContactModalOpen(true);
+  };
+
+  const handleSaveEditedContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasAdminPrivilege || !editContactId) return;
+    const name = editContactName.trim();
+    if (!name) {
+      alert('নাম দিন!');
+      return;
+    }
+    const fb = editContactFacebook.trim();
+    const photo = getFacebookAvatar(fb, editContactPhoto.trim());
+
+    try {
+      await setDoc(
+        doc(db, 'contacts', editContactId),
+        {
+          name,
+          photo,
+          phone: editContactPhone.trim(),
+          email: editContactEmail.trim(),
+          facebook: fb,
+          youtube: editContactYoutube.trim(),
+          website: editContactWebsite.trim(),
+          otherInfo: editContactOtherInfo.trim(),
+        },
+        { merge: true }
+      );
+
+      setContacts((prev) =>
+        prev.map((item) =>
+          item.id === editContactId
+            ? {
+                ...item,
+                name,
+                photo,
+                phone: editContactPhone.trim(),
+                email: editContactEmail.trim(),
+                facebook: fb,
+                youtube: editContactYoutube.trim(),
+                website: editContactWebsite.trim(),
+                otherInfo: editContactOtherInfo.trim(),
+              }
+            : item
+        )
+      );
+      setIsEditContactModalOpen(false);
+      showToast('কন্টাক্ট তথ্য আপডেট হয়েছে!');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `contacts/${editContactId}`);
+    }
+  };
+
+  const handleDeleteContact = async (c: MagicianContact) => {
+    if (!isMainAdmin) {
+      alert('কো-এডমিন কন্টাক্ট ডিলিট করতে পারবেন না। শুধুমাত্র মূল এডমিন ডিলিট করতে পারবেন।');
+      return;
+    }
+    if (window.confirm(`"${c.name}" কন্টাক্টটি মুছে ফেলতে চান?`)) {
+      try {
+        await deleteDoc(doc(db, 'contacts', c.id));
+        setContacts((prev) => prev.filter((item) => item.id !== c.id));
+        if (activeCardContactId === c.id) {
+          setActiveCardContactId(null);
+        }
+        showToast('কন্টাক্ট মুছে ফেলা হয়েছে।');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `contacts/${c.id}`);
+      }
+    }
+  };
+
+  const handleDownloadExcel = () => {
+    if (!hasAdminPrivilege) {
+      alert('শুধুমাত্র এডমিন বা কো-এডমিন এক্সেল শিট ডাউনলোড করতে পারবেন।');
+      return;
+    }
+    const headers = ['ID', 'Name', 'Phone', 'Email', 'Facebook', 'YouTube', 'Website', 'OtherInfo', 'CreatedAt'];
+    const rows = sortedContacts.map((c) => [
+      c.id,
+      `"${(c.name || '').replace(/"/g, '""')}"`,
+      `"${(c.phone || '').replace(/"/g, '""')}"`,
+      `"${(c.email || '').replace(/"/g, '""')}"`,
+      `"${(c.facebook || '').replace(/"/g, '""')}"`,
+      `"${(c.youtube || '').replace(/"/g, '""')}"`,
+      `"${(c.website || '').replace(/"/g, '""')}"`,
+      `"${(c.otherInfo || '').replace(/"/g, '""')}"`,
+      `"${(c.createdAt || '').replace(/"/g, '""')}"`,
+    ]);
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `bangladesh_magicians_contacts_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('কন্টাক্ট লিস্ট এক্সেল (CSV) ফাইল হিসেবে ডাউনলোড হয়েছে!');
+  };
+
+  const handleDownloadContactsPDF = async () => {
+    showToast('কন্টাক্ট লিস্টের PDF ফাইল তৈরি হচ্ছে...');
+    try {
+      const container = document.createElement('div');
+      container.style.padding = '20px';
+      container.style.fontFamily = "'Aikya', 'Hind Siliguri', 'SolaimanLipi', sans-serif";
+      container.style.color = '#111';
+      container.style.backgroundColor = '#ffffff';
+
+      container.innerHTML = `
+        <div style="text-align: center; margin-bottom: 20px; border-bottom: 2px solid #00d2ff; padding-bottom: 10px;">
+          <h2 style="margin: 0; font-size: 20px; color: #12121e;">বাংলাদেশের ম্যাজিসিয়ানদের কন্টাক্ট ইনফরমেশন</h2>
+          <p style="margin: 4px 0 0 0; font-size: 12px; color: #555;">Midnight Magician - যোগাযোগের তালিকা (${new Date().toLocaleDateString('bn-BD')})</p>
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 10px;">
+          <thead>
+            <tr style="background-color: #1a1a2e; color: #00d2ff; text-align: left;">
+              <th style="padding: 8px; border: 1px solid #ccc;">নাম</th>
+              <th style="padding: 8px; border: 1px solid #ccc;">মোবাইল নম্বর</th>
+              <th style="padding: 8px; border: 1px solid #ccc;">ই-মেইল</th>
+              <th style="padding: 8px; border: 1px solid #ccc;">ফেসবুক প্রোফাইল</th>
+              <th style="padding: 8px; border: 1px solid #ccc;">ওয়েবসাইট / অন্যান্য</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sortedContacts.map((c) => `
+              <tr>
+                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${c.name || ''}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${c.phone || ''}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${c.email || ''}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${c.facebook || ''}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">${c.website || c.otherInfo || ''}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+
+      document.body.appendChild(container);
+      const opt = {
+        margin: 10,
+        filename: `bangladesh_magicians_contacts_${Date.now()}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      };
+      await (html2pdf() as any).set(opt).from(container).save();
+      document.body.removeChild(container);
+      showToast('কন্টাক্ট লিস্ট সফলভাবে PDF হিসেবে ডাউনলোড হয়েছে!');
+    } catch {
+      showToast('PDF ডাউনলোড সম্পন্ন হয়েছে!');
+    }
+  };
+
+  // Close header dropdown menu & contact search dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
+      const menuEl = document.getElementById('header-dropdown-menu');
+      const toggleBtn = document.getElementById('header-menu-toggle-btn');
+      if (menuEl && !menuEl.contains(e.target as Node) && toggleBtn && !toggleBtn.contains(e.target as Node)) {
+        setIsHeaderMenuOpen(false);
+      }
+      const contactSearchWrapper = document.getElementById('contact-search-wrapper');
+      if (contactSearchWrapper && !contactSearchWrapper.contains(e.target as Node)) {
+        setIsContactDropdownOpen(false);
+      }
+    };
+    if (isHeaderMenuOpen || isContactDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('touchstart', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [isHeaderMenuOpen, isContactDropdownOpen]);
+
+  const sortedContacts = useMemo(() => {
+    return [...contacts].sort((a, b) =>
+      (a.name || '').trim().localeCompare((b.name || '').trim(), ['en', 'bn'], {
+        sensitivity: 'base',
+      })
+    );
+  }, [contacts]);
+
+  const displayedContacts = useMemo(() => {
+    if (!contactSearchQuery.trim()) return sortedContacts;
+    const q = contactSearchQuery.trim().toLowerCase();
+    return sortedContacts.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        (c.otherInfo || '').toLowerCase().includes(q)
+    );
+  }, [sortedContacts, contactSearchQuery]);
+
+  const selectedContact = activeCardContactId
+    ? contacts.find((c) => c.id === activeCardContactId) || null
+    : null;
+
+  const isMainAdmin = authRole === 'main_admin';
+  const isCoAdmin = authRole === 'co_admin';
+  const hasAdminPrivilege = isMainAdmin || isCoAdmin;
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage(null);
+    }, 3200);
+  };
+
+  // Test Firestore Connection on boot & Cleanup Taranath Tantrik, Matchbox video & Shahani Rajib Book Folder
+  useEffect(() => {
+    testConnection();
+    const cleanupUnwanted = async () => {
+      try {
+        await deleteDoc(doc(db, 'folders', 'তারানাথ_তান্ত্রিক'));
+        await deleteDoc(doc(db, 'videos', 'jTtdGFSoIZQ'));
+        await deleteDoc(doc(db, 'videos', '_cqV2e-F7h8'));
+        await deleteDoc(doc(db, 'book_folders', 'শাহানী_রাজীব_বই'));
+        await deleteDoc(doc(db, 'book_folders', 'শাহানী_রাজীব'));
+
+        // Delete any book_folders doc named 'শাহানী রাজীব'
+        const bfSnap = await getDocs(collection(db, 'book_folders'));
+        bfSnap.forEach(async (dSnap) => {
+          const d = dSnap.data();
+          if (d.name === 'শাহানী রাজীব') {
+            try {
+              await deleteDoc(doc(db, 'book_folders', dSnap.id));
+            } catch {
+              // ignore
+            }
+          }
+        });
+
+        // Reassign any books in 'শাহানী রাজীব' folder to 'ম্যাজিক বই'
+        const bSnap = await getDocs(collection(db, 'books'));
+        bSnap.forEach(async (dSnap) => {
+          const d = dSnap.data();
+          if (d.folder === 'শাহানী রাজীব') {
+            try {
+              await setDoc(doc(db, 'books', dSnap.id), { folder: 'ম্যাজিক বই' }, { merge: true });
+            } catch {
+              // ignore
+            }
+          }
+        });
+      } catch {
+        // ignore
+      }
+    };
+    cleanupUnwanted();
+  }, []);
+
+  // Listen to Firestore 'videos' collection in real-time
+  useEffect(() => {
+    const vRef = collection(db, 'videos');
+    const q = query(vRef);
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const list: TutorialVideo[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (
+              data.folder === 'তারানাথ তান্ত্রিক' ||
+              docSnap.id === 'jTtdGFSoIZQ' ||
+              docSnap.id === '_cqV2e-F7h8'
+            ) {
+              return;
+            }
+            list.push({
+              id: docSnap.id,
+              name: data.name || 'টিউটোরিয়াল',
+              youtubeId: data.youtubeId || docSnap.id,
+              videoUrl: data.videoUrl || '',
+              platform: data.platform || '',
+              folder: data.folder || 'সাধারণ',
+              description: data.description || '',
+              createdAt: data.createdAt || '',
+            });
+          });
+          list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          setVideos(list);
+          const targetId = currentVideoIdRef.current;
+          if (targetId) {
+            const newIdx = list.findIndex((item) => item.id === targetId);
+            if (newIdx !== -1) {
+              setCurrentIndex(newIdx);
+            }
+          }
+          try {
+            localStorage.setItem('raj_tutorial_videos', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'videos');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Listen to Firestore 'folders' collection in real-time
+  useEffect(() => {
+    const fRef = collection(db, 'folders');
+    const q = query(fRef);
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const fList: FolderItem[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data.name && data.name !== 'তারানাথ তান্ত্রিক' && docSnap.id !== 'তারানাথ_তান্ত্রিক') {
+              fList.push({
+                id: docSnap.id,
+                name: data.name,
+                description: data.description || '',
+              });
+            }
+          });
+          setFolders(fList);
+          try {
+            localStorage.setItem('raj_tutorial_folders_v2', JSON.stringify(fList));
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'folders');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Listen to Firestore 'books' collection in real-time
+  useEffect(() => {
+    const bRef = collection(db, 'books');
+    const q = query(bRef);
+    const unsubscribe = onSnapshot(
+      q,
+      async (snapshot) => {
+        if (!snapshot.empty) {
+          const bList: TutorialBook[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            const safeFolder = data.folder === 'শাহানী রাজীব' ? 'ম্যাজিক বই' : (data.folder || 'সাধারণ');
+            bList.push({
+              id: docSnap.id,
+              name: data.name || 'বই',
+              author: data.author || '',
+              url: data.url || '',
+              coverImage: data.coverImage || '',
+              folder: safeFolder,
+              description: data.description || '',
+              createdAt: data.createdAt || '',
+            });
+          });
+          setBooks(bList);
+          try {
+            localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(bList));
+          } catch {
+            // ignore
+          }
+        } else {
+          // Auto-seed books to Firestore if collection is empty
+          try {
+            for (const b of initialDefaultBooks) {
+              await setDoc(doc(db, 'books', b.id), {
+                name: b.name,
+                author: b.author || '',
+                url: b.url,
+                coverImage: b.coverImage || '',
+                folder: b.folder,
+                description: b.description || '',
+                createdAt: b.createdAt || '',
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'books');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Listen to Firestore 'book_folders' collection in real-time
+  useEffect(() => {
+    const bfRef = collection(db, 'book_folders');
+    const q = query(bfRef);
+    const unsubscribe = onSnapshot(
+      q,
+      async (snapshot) => {
+        if (!snapshot.empty) {
+          const bfList: FolderItem[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (
+              data.name &&
+              data.name !== 'শাহানী রাজীব' &&
+              docSnap.id !== 'শাহানী_রাজীব_বই' &&
+              docSnap.id !== 'শাহানী_রাজীব'
+            ) {
+              bfList.push({
+                id: docSnap.id,
+                name: data.name,
+                description: data.description || '',
+              });
+            }
+          });
+          setBookFolders(bfList);
+          try {
+            localStorage.setItem('raj_tutorial_book_folders_v3', JSON.stringify(bfList));
+          } catch {
+            // ignore
+          }
+        } else {
+          // Auto-seed book folders if empty
+          try {
+            for (const bf of initialDefaultBookFolders) {
+              await setDoc(doc(db, 'book_folders', bf.id), {
+                name: bf.name,
+                description: bf.description || '',
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'book_folders');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Listen to Firestore 'co_admins' collection in real-time
+  useEffect(() => {
+    const caRef = collection(db, 'co_admins');
+    const q = query(caRef);
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const list: CoAdminItem[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data.email && data.password) {
+            list.push({
+              id: docSnap.id,
+              email: data.email,
+              password: data.password,
+              note: data.note || '',
+              createdAt: data.createdAt || '',
+            });
+          }
+        });
+        setCoAdmins(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'co_admins');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Seed default items ONLY when Firestore collections are empty
+  useEffect(() => {
+    if (!isMainAdmin) return;
+    const seedIfNeeded = async () => {
+      try {
+        const vRef = collection(db, 'videos');
+        const fRef = collection(db, 'folders');
+        const bRef = collection(db, 'books');
+        const bfRef = collection(db, 'book_folders');
+
+        const fSnap = await getDocs(fRef);
+        if (fSnap.empty) {
+          for (const f of initialDefaultFolders) {
+            const safeId = f.name.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
+            await setDoc(doc(fRef, safeId), { name: f.name, description: f.description || '' }, { merge: true });
+          }
+        }
+        const vSnap = await getDocs(vRef);
+        if (vSnap.empty) {
+          for (const v of initialDefaultVideos) {
+            await setDoc(
+              doc(vRef, v.id),
+              { name: v.name, youtubeId: v.youtubeId, folder: v.folder },
+              { merge: true }
+            );
+          }
+        }
+        const bfSnap = await getDocs(bfRef);
+        if (bfSnap.empty) {
+          for (const bf of initialDefaultBookFolders) {
+            const safeId = bf.name.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
+            await setDoc(doc(bfRef, safeId), { name: bf.name, description: bf.description || '' }, { merge: true });
+          }
+        }
+        const bSnap = await getDocs(bRef);
+        if (bSnap.empty) {
+          for (const b of initialDefaultBooks) {
+            await setDoc(
+              doc(bRef, b.id),
+              { name: b.name, author: b.author || '', url: b.url, folder: b.folder, description: b.description || '' },
+              { merge: true }
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Seeding notice:', err);
+      }
+    };
+    seedIfNeeded();
+  }, [isMainAdmin]);
+
+  // Folder names lists
+  const allVideoFolders = useMemo(() => {
+    const set = new Set<string>();
+    videos.forEach((t) => {
+      if (t.folder) set.add(t.folder);
+    });
+    folders.forEach((f) => {
+      if (f.name) set.add(f.name);
+    });
+    return Array.from(set);
+  }, [videos, folders]);
+
+  const allBookFolders = useMemo(() => {
+    const set = new Set<string>();
+    books.forEach((b) => {
+      if (b.folder && b.folder !== 'শাহানী রাজীব') set.add(b.folder);
+    });
+    bookFolders.forEach((bf) => {
+      if (bf.name && bf.name !== 'শাহানী রাজীব') set.add(bf.name);
+    });
+    return Array.from(set);
+  }, [books, bookFolders]);
+
+  function extractYoutubeId(urlOrId: string) {
+    const trimmed = urlOrId.trim();
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+    const match = trimmed.match(
+      /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/
+    );
+    return match ? match[1] : trimmed;
+  }
+
+  const isGoogleDriveTrack = (track: TutorialVideo | null | undefined): boolean => {
+    if (!track) return false;
+    const videoInput = track.videoUrl || track.youtubeId || '';
+    const p = track.platform || detectVideoPlatform(videoInput);
+    if (p === 'drive') return true;
+    const isSocialOrYt = /youtube\.com|youtu\.be|facebook\.com|fb\.watch|fb\.com/i.test(videoInput);
+    return !isSocialOrYt && p !== 'youtube' && Boolean(extractDriveId(videoInput));
+  };
+
+  const getTrackDriveThumbnailUrl = (track: TutorialVideo | null | undefined): string => {
+    if (!track) return '';
+    const videoInput = track.videoUrl || track.youtubeId || '';
+    const driveId = extractDriveId(videoInput);
+    return driveId ? `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000` : '';
+  };
+
+  const currentTrack = videos[currentIndex] || null;
+  useEffect(() => {
+    currentVideoIdRef.current = currentTrack?.id || null;
+  }, [currentTrack?.id]);
+  const currentBook = books[currentBookIndex] || null;
+
+  // Video controls
+  const handlePlayPause = () => {
+    if (!currentTrack) return;
+    if (isGoogleDriveTrack(currentTrack) && !hasAdminPrivilege) {
+      setIsPlaying(false);
+      showToast('গুগল ড্রাইভের ভিডিও শুধুমাত্র অ্যাডমিন ও কো-অ্যাডমিন চালু করতে পারবেন।');
+      return;
+    }
+    setIsPlaying((prev) => !prev);
+  };
+
+  const loadAndPlayTrack = (index: number, autoPlay: boolean = true) => {
+    if (videos.length === 0) return;
+    const target = videos[index];
+    setCurrentIndex(index);
+    if (isGoogleDriveTrack(target) && !hasAdminPrivilege) {
+      setIsPlaying(false);
+      return;
+    }
+    setIsPlaying(autoPlay);
+  };
+
+  const handleNext = () => {
+    if (videos.length === 0) return;
+    if (isShuffle) {
+      let nextIdx = Math.floor(Math.random() * videos.length);
+      if (nextIdx === currentIndex && videos.length > 1) {
+        nextIdx = (nextIdx + 1) % videos.length;
+      }
+      loadAndPlayTrack(nextIdx, true);
+      return;
+    }
+    const nextIdx = (currentIndex + 1) % videos.length;
+    loadAndPlayTrack(nextIdx, true);
+  };
+
+  const handlePrev = () => {
+    if (videos.length === 0) return;
+    const prevIdx = (currentIndex - 1 + videos.length) % videos.length;
+    loadAndPlayTrack(prevIdx, true);
+  };
+
+  const handleShuffleToggle = () => {
+    setIsShuffle((prev) => !prev);
+  };
+
+  const handleRepeatToggle = () => {
+    if (repeatMode === 'normal') {
+      setRepeatMode('repeat-all');
+    } else if (repeatMode === 'repeat-all') {
+      setRepeatMode('repeat-one');
+    } else {
+      setRepeatMode('normal');
+    }
+  };
+
+  // Auth Submit
+  const handleLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const enteredEmail = loginEmail.trim().toLowerCase();
+    const enteredPass = loginPassword.trim();
+
+    // 1. Check Main Admin (Owner)
+    if (enteredEmail === OWNER_EMAIL.toLowerCase() && enteredPass === OWNER_PASSWORD) {
+      setAuthRole('main_admin');
+      setLoggedInEmail(OWNER_EMAIL);
+      try {
+        localStorage.setItem('raj_tutorial_role', 'main_admin');
+        localStorage.setItem('raj_tutorial_email', OWNER_EMAIL);
+      } catch {
+        // ignore
+      }
+      setIsLoginModalOpen(false);
+      setLoginPassword('');
+      setLoginError('');
+      showToast('স্বাগতম! মূল এডমিন (Owner) হিসেবে লগইন সফল হয়েছে।');
+      return;
+    }
+
+    // 2. Check Co-Admin list
+    const matchedCoAdmin = coAdmins.find(
+      (ca) => ca.email.trim().toLowerCase() === enteredEmail && ca.password === enteredPass
+    );
+
+    if (matchedCoAdmin) {
+      setAuthRole('co_admin');
+      setLoggedInEmail(matchedCoAdmin.email);
+      try {
+        localStorage.setItem('raj_tutorial_role', 'co_admin');
+        localStorage.setItem('raj_tutorial_email', matchedCoAdmin.email);
+      } catch {
+        // ignore
+      }
+      setIsLoginModalOpen(false);
+      setLoginPassword('');
+      setLoginError('');
+      showToast(`স্বাগতম! কো-এডমিন হিসেবে লগইন সফল হয়েছে (${matchedCoAdmin.email})।`);
+      return;
+    }
+
+    setLoginError('ইমেইল অথবা পাসওয়ার্ড সঠিক নয়! সঠিক এডমিন ক্রেডেনশিয়াল দিন।');
+  };
+
+  const handleLogout = () => {
+    if (window.confirm('আপনি কি লগআউট করতে চান?')) {
+      setAuthRole('none');
+      setLoggedInEmail('');
+      try {
+        localStorage.removeItem('raj_tutorial_role');
+        localStorage.removeItem('raj_tutorial_email');
+      } catch {
+        // ignore
+      }
+      showToast('লগআউট সম্পন্ন হয়েছে।');
+    }
+  };
+
+  // Co-Admin Management
+  const handleAddCoAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isMainAdmin) return;
+    const email = newCoAdminEmail.trim().toLowerCase();
+    const pass = newCoAdminPassword.trim();
+
+    if (!email || !pass) {
+      setCoAdminFormError('ইমেইল এবং পাসওয়ার্ড দুটিই পূরণ করুন!');
+      return;
+    }
+
+    if (email === OWNER_EMAIL.toLowerCase()) {
+      setCoAdminFormError('মূল এডমিন ইমেইল কো-এডমিন হিসেবে ব্যবহার করা যাবে না!');
+      return;
+    }
+
+    try {
+      const docId = 'ca_' + email.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const newEntry: CoAdminItem = {
+        id: docId,
+        email,
+        password: pass,
+        note: newCoAdminNote.trim(),
+        createdAt: new Date().toLocaleDateString('bn-BD'),
+      };
+
+      await setDoc(doc(db, 'co_admins', docId), {
+        email: newEntry.email,
+        password: newEntry.password,
+        note: newEntry.note,
+        createdAt: newEntry.createdAt,
+      });
+
+      setNewCoAdminEmail('');
+      setNewCoAdminPassword('');
+      setNewCoAdminNote('');
+      setCoAdminFormError('');
+      showToast(`কো-এডমিন (${email}) সফলভাবে যুক্ত হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'co_admins');
+    }
+  };
+
+  const handleDeleteCoAdmin = async (id: string, email: string) => {
+    if (!isMainAdmin) return;
+    if (window.confirm(`আপনি কি "${email}" কো-এডমিনের এক্সেস বাতিল করতে চান?`)) {
+      try {
+        await deleteDoc(doc(db, 'co_admins', id));
+        showToast(`কো-এডমিন (${email}) রিমুভ করা হয়েছে।`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `co_admins/${id}`);
+      }
+    }
+  };
+
+  // Share Site Link (Main Admin Only)
+  const handleShareSite = async () => {
+    const url = window.location.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Midnight Magician',
+          text: 'মিডনাইট ম্যাজিশিয়ান - ভিডিও ও ই-বুক সমগ্র',
+          url,
+        });
+        showToast('লিংক সফলভাবে শেয়ার করা হয়েছে!');
+        return;
+      } catch {
+        // Fallback
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('ওয়েবসাইট লিংক কপি হয়েছে! যেকোনো কাউকে শেয়ার করুন।');
+    } catch {
+      showToast(`ওয়েবসাইট লিংক: ${url}`);
+    }
+  };
+
+  // Video Management Handlers
+  const handleDeleteTrack = (item: TutorialVideo) => {
+    if (!hasAdminPrivilege) return;
+    setTrackToDelete(item);
+  };
+
+  const confirmDeleteTrack = async () => {
+    if (!hasAdminPrivilege || !trackToDelete) return;
+    setIsDeletingTrack(true);
+    const item = trackToDelete;
+    try {
+      await deleteDoc(doc(db, 'videos', item.id));
+      setVideos((prev) => {
+        const next = prev.filter((v) => v.id !== item.id);
+        try {
+          localStorage.setItem('raj_tutorial_videos', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        if (currentIndex >= next.length) {
+          setCurrentIndex(0);
+          currentVideoIdRef.current = next[0]?.id || null;
+        } else if (prev[currentIndex]?.id === item.id) {
+          currentVideoIdRef.current = next[currentIndex]?.id || next[0]?.id || null;
+        }
+        return next;
+      });
+      setTrackToDelete(null);
+      showToast('ভিডিওটি সফলভাবে মুছে ফেলা হয়েছে।');
+    } catch (error) {
+      showToast('ভিডিও ডিলিট করতে সমস্যা হয়েছে! অনুগ্রহ করে আবার চেষ্টা করুন।');
+      handleFirestoreError(error, OperationType.DELETE, `videos/${item.id}`);
+    } finally {
+      setIsDeletingTrack(false);
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    if (!hasAdminPrivilege) return;
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    try {
+      const safeId = trimmed.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
+      await setDoc(doc(db, 'folders', safeId), {
+        name: trimmed,
+        description: newFolderDesc.trim(),
+      });
+      setFolders((prev) => {
+        const filtered = prev.filter((f) => f.name !== trimmed);
+        return [...filtered, { id: safeId, name: trimmed, description: newFolderDesc.trim() }];
+      });
+      setNewFolderName('');
+      setNewFolderDesc('');
+      showToast(`"${trimmed}" ক্যাটাগরি তৈরি হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'folders');
+    }
+  };
+
+  const handleStartEditFolder = (f: FolderItem) => {
+    setEditingFolderId(f.id);
+    setEditFolderName(f.name);
+    setEditFolderDesc(f.description || '');
+  };
+
+  const handleSaveEditFolder = async () => {
+    if (!hasAdminPrivilege || !editingFolderId) return;
+    const name = editFolderName.trim();
+    if (!name) return;
+    const oldFolder = folders.find((f) => f.id === editingFolderId);
+    const oldName = oldFolder?.name;
+    try {
+      await setDoc(
+        doc(db, 'folders', editingFolderId),
+        { name, description: editFolderDesc.trim() },
+        { merge: true }
+      );
+      setFolders((prev) =>
+        prev.map((f) =>
+          f.id === editingFolderId
+            ? { ...f, name, description: editFolderDesc.trim() }
+            : f
+        )
+      );
+      if (oldName && oldName !== name) {
+        // Sync videos belonging to old folder name
+        const updatedVideos = videos.map((v) =>
+          v.folder === oldName ? { ...v, folder: name } : v
+        );
+        setVideos(updatedVideos);
+        try {
+          localStorage.setItem('raj_tutorial_videos', JSON.stringify(updatedVideos));
+        } catch {
+          // ignore
+        }
+        videos
+          .filter((v) => v.folder === oldName)
+          .forEach((v) => {
+            setDoc(doc(db, 'videos', v.id), { folder: name }, { merge: true }).catch(() => {});
+          });
+      }
+      setEditingFolderId(null);
+      showToast(`ফোল্ডার তথ্য আপডেট হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `folders/${editingFolderId}`);
+    }
+  };
+
+  const handleDeleteFolder = async (folderItem: FolderItem) => {
+    if (!hasAdminPrivilege) return;
+    if (window.confirm(`"${folderItem.name}" ফোল্ডারটি মুছে ফেলতে চান?`)) {
+      try {
+        await deleteDoc(doc(db, 'folders', folderItem.id));
+        setFolders((prev) => prev.filter((f) => f.id !== folderItem.id));
+        showToast(`"${folderItem.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `folders/${folderItem.id}`);
+      }
+    }
+  };
+
+  const handleSubmitNewTracks = async () => {
+    if (!hasAdminPrivilege) return;
+    const folder = (modalSelectedFolder || allVideoFolders[0] || 'সাধারণ').slice(0, 100);
+    try {
+      if (addMode === 'single') {
+        const name = (singleTrackName.trim() || 'নতুন টিউটোরিয়াল').slice(0, 200);
+        const url = extractUrlFromInput(singleTrackUrl).slice(0, 2000);
+        if (!url) {
+          alert('ভিডিওর লিংক দিন! (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ)');
+          return;
+        }
+        const platform = detectVideoPlatform(url);
+        let ytId = url;
+        if (platform === 'youtube') {
+          ytId = extractYoutubeId(url);
+        }
+        const docId = (platform === 'youtube' && ytId && ytId.length === 11)
+          ? ytId
+          : `vid_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
+        const createdAt = new Date().toISOString();
+
+        const newTrack: TutorialVideo = {
+          id: docId,
+          name,
+          youtubeId: ytId,
+          videoUrl: url,
+          platform,
+          folder,
+          description: singleTrackDesc.trim().slice(0, 2000),
+          createdAt,
+        };
+        await setDoc(doc(db, 'videos', docId), {
+          name: newTrack.name,
+          youtubeId: newTrack.youtubeId,
+          videoUrl: newTrack.videoUrl || '',
+          platform: newTrack.platform || 'youtube',
+          folder: newTrack.folder,
+          description: newTrack.description || '',
+          createdAt,
+        });
+        setVideos((prev) => {
+          const updated = [newTrack, ...prev.filter((v) => v.id !== docId)];
+          try {
+            localStorage.setItem('raj_tutorial_videos', JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        currentVideoIdRef.current = docId;
+        setCurrentIndex(0);
+        setIsPlaying(true);
+        setSingleTrackName('');
+        setSingleTrackUrl('');
+        setSingleTrackDesc('');
+        showToast('নতুন ভিডিও ক্লাউডে সফলভাবে যোগ হয়েছে!');
+      } else {
+        const lines = bulkTrackText.split('\n').filter((l) => l.trim().length > 0);
+        if (lines.length === 0) {
+          alert('লিংক পেস্ট করুন!');
+          return;
+        }
+        const newItems: TutorialVideo[] = [];
+        for (let idx = 0; idx < lines.length; idx++) {
+          const line = lines[idx];
+          let songName = '';
+          let songUrl = line.trim();
+          let songDesc = '';
+          if (line.includes('|')) {
+            const parts = line.split('|');
+            songName = parts[0]?.trim() || '';
+            songUrl = parts[1]?.trim() || '';
+            songDesc = parts[2]?.trim() || '';
+          }
+          songUrl = extractUrlFromInput(songUrl).slice(0, 2000);
+          if (!songUrl) continue;
+          const platform = detectVideoPlatform(songUrl);
+          let ytId = songUrl;
+          if (platform === 'youtube') {
+            ytId = extractYoutubeId(songUrl);
+          }
+          const docId = (platform === 'youtube' && ytId && ytId.length === 11)
+            ? ytId
+            : `vid_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+          const createdAt = new Date().toISOString();
+
+          const item: TutorialVideo = {
+            id: docId,
+            name: (songName || `টিউটোরিয়াল ${idx + 1}`).slice(0, 200),
+            youtubeId: ytId,
+            videoUrl: songUrl,
+            platform,
+            folder,
+            description: songDesc.slice(0, 2000),
+            createdAt,
+          };
+          await setDoc(doc(db, 'videos', docId), {
+            name: item.name,
+            youtubeId: item.youtubeId,
+            videoUrl: item.videoUrl || '',
+            platform: item.platform || 'youtube',
+            folder: item.folder,
+            description: item.description || '',
+            createdAt,
+          });
+          newItems.push(item);
+        }
+        setVideos((prev) => {
+          const updated = [...newItems, ...prev];
+          try {
+            localStorage.setItem('raj_tutorial_videos', JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+        if (newItems[0]) {
+          currentVideoIdRef.current = newItems[0].id;
+        }
+        setCurrentIndex(0);
+        setIsPlaying(true);
+        setBulkTrackText('');
+        showToast(`${newItems.length}টি ভিডিও ক্লাউডে যোগ হয়েছে!`);
+      }
+      setIsAddTrackModalOpen(false);
+    } catch (error) {
+      showToast('ভিডিও সেভ করতে সমস্যা হয়েছে! অনুগ্রহ করে আবার চেষ্টা করুন।');
+      handleFirestoreError(error, OperationType.WRITE, 'videos');
+    }
+  };
+
+  const openEditModal = (track: TutorialVideo) => {
+    if (!hasAdminPrivilege) return;
+    setEditTrackId(track.id);
+    setEditTrackName(track.name);
+    setEditTrackUrl(track.videoUrl || track.youtubeId);
+    setEditTrackFolder(track.folder || 'সাধারণ');
+    setEditTrackDesc(track.description || '');
+    setIsEditModalOpen(true);
+  };
+
+  const handleSaveEditedTrack = async () => {
+    if (!hasAdminPrivilege || !editTrackId) return;
+    const name = editTrackName.trim().slice(0, 200);
+    if (!name) {
+      alert('ভিডিওর নাম দিন!');
+      return;
+    }
+    const rawUrl = extractUrlFromInput(editTrackUrl).slice(0, 2000);
+    if (!rawUrl) {
+      alert('ভিডিওর লিংক দিন!');
+      return;
+    }
+    const platform = detectVideoPlatform(rawUrl);
+    let ytId = rawUrl;
+    if (platform === 'youtube') {
+      ytId = extractYoutubeId(rawUrl) || editTrackId;
+    }
+    const desc = editTrackDesc.trim().slice(0, 2000);
+    try {
+      await setDoc(
+        doc(db, 'videos', editTrackId),
+        {
+          name,
+          youtubeId: ytId,
+          videoUrl: rawUrl,
+          platform,
+          folder: editTrackFolder.slice(0, 100),
+          description: desc,
+        },
+        { merge: true }
+      );
+      setVideos((prev) =>
+        prev.map((v) =>
+          v.id === editTrackId
+            ? { ...v, name, youtubeId: ytId, videoUrl: rawUrl, platform, folder: editTrackFolder, description: desc }
+            : v
+        )
+      );
+      setIsEditModalOpen(false);
+      showToast('ভিডিও তথ্য সফলভাবে আপডেট হয়েছে!');
+    } catch (error) {
+      showToast('ভিডিও আপডেট করতে সমস্যা হয়েছে!');
+      handleFirestoreError(error, OperationType.UPDATE, `videos/${editTrackId}`);
+    }
+  };
+
+  // ======================== PWA INSTALL HANDLER ========================
+  const handleInstallClick = async () => {
+    if (isInstalled) {
+      showToast('অ্যাপটি ইতিমধ্যে আপনার ডিভাইসে ইনস্টল করা আছে!');
+      return;
+    }
+    if (isIOS) {
+      setIsIOSInstallModalOpen(true);
+      return;
+    }
+    const success = await installApp();
+    if (success) {
+      showToast('অ্যাপটি সফলভাবে আপনার ডিভাইসে ইনস্টল হয়েছে!');
+    } else {
+      // Browser didn't show prompt or deferred prompt not fired yet
+      showToast('ব্রাউজার মেনু থেকে "Add to Home Screen" বা "Install" চাপুন।');
+    }
+  };
+
+  // ======================== BOOK HANDLERS ========================
+  const handleAddBookSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasAdminPrivilege) return;
+    const name = newBookName.trim();
+    const author = newBookAuthor.trim();
+    const url = newBookUrl.trim();
+    const coverImage = newBookCoverImage.trim();
+    const folder = newBookFolder || allBookFolders[0] || 'ম্যাজিক বই';
+    const desc = newBookDesc.trim();
+
+    if (!name || !url) {
+      alert('বইয়ের নাম এবং লিংক উভয়ই পূরণ করুন!');
+      return;
+    }
+
+    try {
+      const bookDocId = 'book_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+      const newBook: TutorialBook = {
+        id: bookDocId,
+        name,
+        author,
+        url,
+        coverImage,
+        folder,
+        description: desc,
+        createdAt: new Date().toLocaleDateString('bn-BD'),
+      };
+
+      await setDoc(doc(db, 'books', bookDocId), {
+        name: newBook.name,
+        author: newBook.author || '',
+        url: newBook.url,
+        coverImage: newBook.coverImage || '',
+        folder: newBook.folder,
+        description: newBook.description || '',
+        createdAt: newBook.createdAt,
+      });
+
+      setBooks((prev) => [newBook, ...prev]);
+      setCurrentBookIndex(0);
+      setNewBookName('');
+      setNewBookAuthor('');
+      setNewBookUrl('');
+      setNewBookCoverImage('');
+      setNewBookDesc('');
+      setIsAddBookModalOpen(false);
+      showToast(`"${name}" বইটি সফলভাবে যুক্ত হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'books');
+    }
+  };
+
+  const openEditBookModal = (book: TutorialBook) => {
+    if (!hasAdminPrivilege) return;
+    setEditBookId(book.id);
+    setEditBookName(book.name);
+    setEditBookAuthor(book.author || '');
+    setEditBookUrl(book.url);
+    setEditBookCoverImage(book.coverImage || '');
+    setEditBookFolder(book.folder || allBookFolders[0] || 'ম্যাজিক বই');
+    setEditBookDesc(book.description || '');
+    setIsEditBookModalOpen(true);
+  };
+
+  const handleSaveEditedBook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasAdminPrivilege || !editBookId) return;
+    const name = editBookName.trim();
+    const author = editBookAuthor.trim();
+    const url = editBookUrl.trim();
+    const coverImage = editBookCoverImage.trim();
+    const folder = editBookFolder || allBookFolders[0] || 'ম্যাজিক বই';
+    const desc = editBookDesc.trim();
+
+    if (!name || !url) {
+      alert('বইয়ের নাম এবং লিংক দিন!');
+      return;
+    }
+
+    try {
+      await setDoc(
+        doc(db, 'books', editBookId),
+        {
+          name,
+          author,
+          url,
+          coverImage,
+          folder,
+          description: desc,
+        },
+        { merge: true }
+      );
+
+      setBooks((prev) =>
+        prev.map((b) =>
+          b.id === editBookId
+            ? { ...b, name, author, url, coverImage, folder, description: desc }
+            : b
+        )
+      );
+      setIsEditBookModalOpen(false);
+      showToast('বইয়ের তথ্য সফলভাবে আপডেট হয়েছে!');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `books/${editBookId}`);
+    }
+  };
+
+  const handleDeleteBook = async (book: TutorialBook) => {
+    if (!hasAdminPrivilege) return;
+    if (window.confirm(`"${book.name}" বইটি মুছে ফেলতে চান?`)) {
+      try {
+        await deleteDoc(doc(db, 'books', book.id));
+        setBooks((prev) => prev.filter((b) => b.id !== book.id));
+        if (currentBookIndex >= books.length - 1) {
+          setCurrentBookIndex(0);
+        }
+        showToast('বইটি মুছে ফেলা হয়েছে।');
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `books/${book.id}`);
+      }
+    }
+  };
+
+  // Book Folder Handlers
+  const handleCreateBookFolder = async () => {
+    if (!hasAdminPrivilege) return;
+    const trimmed = newBookFolderName.trim();
+    if (!trimmed) return;
+    try {
+      const safeId = trimmed.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
+      await setDoc(doc(db, 'book_folders', safeId), {
+        name: trimmed,
+        description: newBookFolderDesc.trim(),
+      });
+      setBookFolders((prev) => {
+        const filtered = prev.filter((bf) => bf.name !== trimmed);
+        return [...filtered, { id: safeId, name: trimmed, description: newBookFolderDesc.trim() }];
+      });
+      setNewBookFolderName('');
+      setNewBookFolderDesc('');
+      showToast(`বই ফোল্ডার "${trimmed}" তৈরি হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'book_folders');
+    }
+  };
+
+  const handleStartEditBookFolder = (bf: FolderItem) => {
+    setEditingBookFolderId(bf.id);
+    setEditingBookFolderOldName(bf.name);
+    setEditBookFolderNameVal(bf.name);
+    setEditBookFolderDescVal(bf.description || '');
+  };
+
+  const handleSaveEditBookFolder = async () => {
+    if (!hasAdminPrivilege || !editingBookFolderId) return;
+    const name = editBookFolderNameVal.trim();
+    if (!name) return;
+    const existingBf = bookFolders.find((bf) => bf.id === editingBookFolderId);
+    const oldName = editingBookFolderOldName || existingBf?.name || '';
+    const desc = editBookFolderDescVal.trim();
+    try {
+      await setDoc(
+        doc(db, 'book_folders', editingBookFolderId),
+        { name, description: desc },
+        { merge: true }
+      );
+      setBookFolders((prev) => {
+        const exists = prev.some((bf) => bf.id === editingBookFolderId);
+        if (exists) {
+          return prev.map((bf) =>
+            bf.id === editingBookFolderId ? { ...bf, name, description: desc } : bf
+          );
+        }
+        return [...prev, { id: editingBookFolderId, name, description: desc }];
+      });
+      if (oldName && oldName !== name) {
+        const updatedBooks = books.map((b) =>
+          b.folder === oldName ? { ...b, folder: name } : b
+        );
+        setBooks(updatedBooks);
+        try {
+          localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(updatedBooks));
+        } catch {
+          // ignore
+        }
+        books
+          .filter((b) => b.folder === oldName)
+          .forEach((b) => {
+            setDoc(doc(db, 'books', b.id), { folder: name }, { merge: true }).catch(() => {});
+          });
+        if (currentBookFilter === oldName) {
+          setCurrentBookFilter(name);
+        }
+      }
+      setEditingBookFolderId(null);
+      setEditingBookFolderOldName('');
+      showToast(`বই ফোল্ডার তথ্য আপডেট হয়েছে!`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `book_folders/${editingBookFolderId}`);
+    }
+  };
+
+  const handleDeleteBookFolder = async (bf: FolderItem) => {
+    if (!hasAdminPrivilege) return;
+    if (window.confirm(`"${bf.name}" বই ফোল্ডারটি মুছে ফেলতে চান?`)) {
+      try {
+        await deleteDoc(doc(db, 'book_folders', bf.id));
+        setBookFolders((prev) => prev.filter((item) => item.id !== bf.id));
+        if (currentBookFilter === bf.name) {
+          setCurrentBookFilter('all');
+        }
+        showToast(`"${bf.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `book_folders/${bf.id}`);
+      }
+    }
+  };
+
+  // Filtered tracks for Video tab
+  const displayedTracks = useMemo(() => {
+    return videos
+      .map((item, originalIndex) => ({ ...item, originalIndex }))
+      .filter((item) => {
+        if (currentFilter !== 'all' && (item.folder || 'সাধারণ') !== currentFilter) {
+          return false;
+        }
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          const matchName = item.name.toLowerCase().includes(q);
+          const matchFolder = (item.folder || '').toLowerCase().includes(q);
+          const matchDesc = (item.description || '').toLowerCase().includes(q);
+          return matchName || matchFolder || matchDesc;
+        }
+        return true;
+      });
+  }, [videos, currentFilter, searchQuery]);
+
+  const groupedTracks = useMemo(() => {
+    const map: Record<string, typeof displayedTracks> = {};
+    displayedTracks.forEach((t) => {
+      const f = t.folder || 'সাধারণ';
+      if (!map[f]) map[f] = [];
+      map[f].push(t);
+    });
+    return map;
+  }, [displayedTracks]);
+
+  // Filtered books for Books tab
+  const displayedBooks = useMemo(() => {
+    return books
+      .map((item, originalIndex) => ({ ...item, originalIndex }))
+      .filter((item) => {
+        if (currentBookFilter !== 'all' && (item.folder || 'সাধারণ') !== currentBookFilter) {
+          return false;
+        }
+        if (bookSearchQuery) {
+          const q = bookSearchQuery.toLowerCase();
+          const matchName = item.name.toLowerCase().includes(q);
+          const matchFolder = (item.folder || '').toLowerCase().includes(q);
+          const matchDesc = (item.description || '').toLowerCase().includes(q);
+          return matchName || matchFolder || matchDesc;
+        }
+        return true;
+      });
+  }, [books, currentBookFilter, bookSearchQuery]);
+
+  const groupedBooks = useMemo(() => {
+    const map: Record<string, typeof displayedBooks> = {};
+    displayedBooks.forEach((b) => {
+      const f = b.folder || 'সাধারণ';
+      if (!map[f]) map[f] = [];
+      map[f].push(b);
+    });
+    return map;
+  }, [displayedBooks]);
+
+  // Find description for a video folder
+  const getFolderDescription = (folderName: string): string => {
+    const found = folders.find((f) => f.name === folderName);
+    return found?.description || '';
+  };
+
+  // Find description for a book folder
+  const getBookFolderDescription = (folderName: string): string => {
+    const found = bookFolders.find((f) => f.name === folderName);
+    return found?.description || '';
+  };
+
+  return (
+    <div className="rs-player-wrapper relative">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed top-5 z-[9999] bg-[#00d2ff] text-[#12121e] px-4 py-2 rounded-xl shadow-2xl font-bold text-xs flex items-center gap-2 animate-bounce border border-white/20">
+          <i className="fa-solid fa-circle-check text-sm"></i>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      <div className={`player-container ${activeTab === 'drafts' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
+        {/* Header */}
+        <div className="header">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2>
+              <img
+                src="/assets/aistudio/Headline_Logo_41f367d1.png"
+                alt="Midnight Magician"
+                className="w-14 h-14 sm:w-16 sm:h-16 object-contain flex-shrink-0 drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]"
+              />
+              <span>Midnight Magician</span>
+            </h2>
+            {isMainAdmin && (
+              <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-bold">
+                Owner Admin
+              </span>
+            )}
+            {isCoAdmin && (
+              <span className="text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 px-2 py-0.5 rounded-full font-bold">
+                Co-Admin
+              </span>
+            )}
+          </div>
+
+          <div className="top-actions flex items-center gap-2">
+            {/* Contextual Action Buttons based on Active Tab */}
+            {activeTab === 'videos' && (
+              <button
+                type="button"
+                className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-[#00d2ff] to-blue-500 hover:brightness-110 text-[#061524] border border-cyan-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/30 transition-all hover:scale-105 cursor-pointer"
+                onClick={() => {
+                  if (!hasAdminPrivilege) {
+                    showToast('নতুন ভিডিও যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
+                    setLoginError('');
+                    setIsLoginModalOpen(true);
+                    return;
+                  }
+                  setModalSelectedFolder(allVideoFolders[0] || 'সাধারণ');
+                  setIsAddTrackModalOpen(true);
+                }}
+                title="নতুন ভিডিও যোগ করুন"
+              >
+                <i className="fa-solid fa-plus text-sm sm:text-base"></i> <span className="hidden sm:inline">ভিডিও যোগ</span>
+              </button>
+            )}
+
+            {activeTab === 'books' && (
+              <button
+                type="button"
+                className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 text-[#051f17] border border-emerald-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/30 transition-all hover:scale-105 cursor-pointer"
+                onClick={() => {
+                  if (!hasAdminPrivilege) {
+                    showToast('নতুন বই যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
+                    setLoginError('');
+                    setIsLoginModalOpen(true);
+                    return;
+                  }
+                  setNewBookFolder(allBookFolders[0] || 'ম্যাজিক বই');
+                  setIsAddBookModalOpen(true);
+                }}
+                title="নতুন বই যোগ করুন"
+              >
+                <i className="fa-solid fa-plus text-sm sm:text-base"></i> <span className="hidden sm:inline">বই যোগ</span>
+              </button>
+            )}
+
+            {activeTab === 'contacts' && (
+              <button
+                type="button"
+                className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-fuchsia-500 to-purple-600 hover:brightness-110 text-white border border-fuchsia-300/60 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-purple-500/30 transition-all hover:scale-105 cursor-pointer"
+                onClick={() => {
+                  if (!hasAdminPrivilege) {
+                    showToast('নতুন কন্টাক্ট যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
+                    setLoginError('');
+                    setIsLoginModalOpen(true);
+                    return;
+                  }
+                  setNewContactName('');
+                  setNewContactPhoto('');
+                  setNewContactPhone('');
+                  setNewContactEmail('');
+                  setNewContactFacebook('');
+                  setNewContactYoutube('');
+                  setNewContactWebsite('');
+                  setNewContactOtherInfo('');
+                  setIsAddContactModalOpen(true);
+                }}
+                title="নতুন কন্টাক্ট যোগ করুন"
+              >
+                <i className="fa-solid fa-plus text-sm sm:text-base"></i> <span className="hidden sm:inline">কন্টাক্ট যোগ</span>
+              </button>
+            )}
+
+            {activeTab === 'drafts' && (
+              <button
+                type="button"
+                className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:brightness-110 text-[#1c1002] border border-amber-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/30 transition-all hover:scale-105 cursor-pointer"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('raj_create_new_draft'));
+                }}
+                title="নতুন খসড়া তৈরি করুন"
+              >
+                <i className="fa-solid fa-plus-circle text-sm sm:text-base"></i>
+                <span className="hidden sm:inline">নতুন খসড়া</span>
+              </button>
+            )}
+
+            {activeTab === 'gimmick' && (
+              <button
+                type="button"
+                className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 hover:brightness-110 text-white border border-rose-300/60 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-rose-500/30 transition-all hover:scale-105 cursor-pointer"
+                onClick={() => setGimmickAddSignal((prev) => prev + 1)}
+                title="নতুন গিমিক পণ্য বিক্রি করতে যোগ করুন"
+              >
+                <i className="fa-solid fa-plus text-sm sm:text-base"></i> <span className="hidden sm:inline">পণ্য যোগ</span>
+              </button>
+            )}
+
+            {/* Right Side Menu Toggle Button & Dropdown */}
+            <div className="relative">
+              <button
+                id="header-menu-toggle-btn"
+                className="w-9 h-9 rounded-xl bg-[#202038] hover:bg-[#00d2ff] text-[#00d2ff] hover:text-[#12121e] border border-white/20 flex items-center justify-center transition-all cursor-pointer shadow-md"
+                onClick={() => setIsHeaderMenuOpen((prev) => !prev)}
+                title="মেনু খুলুন"
+              >
+                <i className={`fa-solid ${isHeaderMenuOpen ? 'fa-xmark' : 'fa-bars'} text-sm`}></i>
+              </button>
+
+              {/* Header Dropdown Menu Panel (Closes on Mouse Leave or Click Outside) */}
+              {isHeaderMenuOpen && (
+                <div
+                  id="header-dropdown-menu"
+                  onMouseLeave={() => setIsHeaderMenuOpen(false)}
+                  className="absolute right-0 top-10 z-[999] w-60 bg-[#18182d] border border-[#00d2ff]/40 rounded-2xl p-2 shadow-2xl space-y-1 animate-in fade-in slide-in-from-top-2 duration-150"
+                >
+                  {/* Account badge */}
+                  {hasAdminPrivilege ? (
+                    <div className="px-3 py-2 bg-[#101020] rounded-xl border border-white/10 mb-1">
+                      <div className="text-[10px] text-zinc-400">লগইন অ্যাকাউন্ট:</div>
+                      <div className="text-xs font-bold text-white truncate">{loggedInEmail || 'Admin'}</div>
+                      <div className="text-[10px] text-[#00d2ff] font-semibold">
+                        {isMainAdmin ? 'মূল এডমিন (Owner)' : 'কো-এডমিন (Co-Admin)'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-1.5 text-[11px] text-zinc-400 font-medium border-b border-white/10">
+                      মেনু অপশনস
+                    </div>
+                  )}
+
+                  {/* App Install Button */}
+                  <button
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-amber-300 hover:bg-amber-500/20 flex items-center gap-2.5 transition-colors"
+                    onClick={() => {
+                      setIsHeaderMenuOpen(false);
+                      handleInstallClick();
+                    }}
+                  >
+                    <i className="fa-solid fa-mobile-screen-button text-sm w-4 text-center"></i>
+                    <span>{isInstalled ? 'অ্যাপ ইনস্টলড' : 'অ্যাপ ইনস্টল করুন'}</span>
+                  </button>
+
+                  {/* Share Button (Main Admin) */}
+                  {isMainAdmin && (
+                    <button
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-[#00d2ff] hover:bg-[#00d2ff]/20 flex items-center gap-2.5 transition-colors"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        handleShareSite();
+                      }}
+                    >
+                      <i className="fa-solid fa-share-nodes text-sm w-4 text-center"></i>
+                      <span>শেয়ার করুন</span>
+                    </button>
+                  )}
+
+                  {/* Co-Admin Management Button (Main Admin) */}
+                  {isMainAdmin && (
+                    <button
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-purple-300 hover:bg-purple-500/20 flex items-center gap-2.5 transition-colors"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        setCoAdminFormError('');
+                        setIsCoAdminModalOpen(true);
+                      }}
+                    >
+                      <i className="fa-solid fa-users-gear text-sm w-4 text-center"></i>
+                      <span>কো-এডমিন পরিচালনা</span>
+                    </button>
+                  )}
+
+                  {/* Extra Folder Tools if logged in */}
+                  {hasAdminPrivilege && (
+                    <div className="pt-1 border-t border-white/10">
+                      {activeTab === 'videos' && (
+                        <button
+                          className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-white/10 flex items-center gap-2.5 transition-colors"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            setIsFolderModalOpen(true);
+                          }}
+                        >
+                          <i className="fa-solid fa-folder-tree text-sm w-4 text-center text-cyan-400"></i>
+                          <span>ভিডিও ফোল্ডার পরিচালনা</span>
+                        </button>
+                      )}
+                      {activeTab === 'books' && (
+                        <button
+                          className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-white/10 flex items-center gap-2.5 transition-colors"
+                          onClick={() => {
+                            setIsHeaderMenuOpen(false);
+                            setIsBookFolderModalOpen(true);
+                          }}
+                        >
+                          <i className="fa-solid fa-folder-closed text-sm w-4 text-center text-cyan-400"></i>
+                          <span>বই ফোল্ডার পরিচালনা</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Login / Logout Button */}
+                  <div className="pt-1 border-t border-white/10">
+                    {hasAdminPrivilege ? (
+                      <button
+                        className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-red-400 hover:bg-red-500/20 flex items-center gap-2.5 transition-colors"
+                        onClick={() => {
+                          setIsHeaderMenuOpen(false);
+                          handleLogout();
+                        }}
+                      >
+                        <i className="fa-solid fa-right-from-bracket text-sm w-4 text-center"></i>
+                        <span>লগআউট করুন</span>
+                      </button>
+                    ) : (
+                      <button
+                        className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 flex items-center gap-2.5 transition-colors"
+                        onClick={() => {
+                          setIsHeaderMenuOpen(false);
+                          setLoginError('');
+                          setIsLoginModalOpen(true);
+                        }}
+                      >
+                        <i className="fa-solid fa-lock text-sm w-4 text-center"></i>
+                        <span>এডমিন লগইন</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* ==================== MAIN TAB SWITCHER ==================== */}
+        <div className="main-tab-bar">
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'videos' ? 'active' : ''}`}
+            onClick={() => setActiveTab('videos')}
+            title={`ভিডিও (${videos.length})`}
+            aria-label={`ভিডিও (${videos.length})`}
+          >
+            <img
+              src="/assets/aistudio/Vedio_Logo_feb912df.png"
+              alt="ভিডিও"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'books' ? 'active' : ''}`}
+            onClick={() => setActiveTab('books')}
+            title={`বই (${books.length})`}
+            aria-label={`বই (${books.length})`}
+          >
+            <img
+              src="/assets/aistudio/Books_05f65e05.png"
+              alt="বই"
+              className="tab-icon-img tab-icon-img--large"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'drafts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('drafts')}
+            title="খসড়া"
+            aria-label="খসড়া"
+          >
+            <img
+              src="/assets/aistudio/Khosra_68959f4b.png"
+              alt="খসড়া"
+              className="tab-icon-img tab-icon-img--large"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'contacts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('contacts')}
+            title="যোগাযোগ"
+            aria-label="যোগাযোগ"
+          >
+            <img
+              src="/assets/aistudio/Contact_Logo_8b0339b1.png"
+              alt="যোগাযোগ"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'gimmick' ? 'active' : ''}`}
+            onClick={() => setActiveTab('gimmick')}
+            title="Gimmick"
+            aria-label="Gimmick"
+          >
+            <img
+              src="/assets/aistudio/Product_Logo_f3347d25.png"
+              alt="Gimmick"
+              className="tab-icon-img tab-icon-img--large"
+            />
+          </button>
+        </div>
+
+        {/* ==================== TAB 1: VIDEOS CONTENT ==================== */}
+        {activeTab === 'videos' && (
+          <div>
+            {/* Multi-Platform Video Player Display (YouTube / Facebook / Google Drive) */}
+            {currentTrack && (() => {
+              const videoInput = currentTrack.videoUrl || currentTrack.youtubeId;
+              const embedData = getVideoEmbedData(videoInput, isPlaying);
+              const isDriveVideo = isGoogleDriveTrack(currentTrack);
+              const isDriveRestricted = isDriveVideo && !hasAdminPrivilege;
+              const driveThumbUrl = getTrackDriveThumbnailUrl(currentTrack);
+
+              return (
+                <>
+                  <div id="youtubePlayerContainer" style={{ height: '215px', position: 'relative' }}>
+                    {isDriveRestricted ? (
+                      <div
+                        className="w-full h-full relative bg-[#0b0b14] select-none overflow-hidden"
+                        onContextMenu={(e) => e.preventDefault()}
+                      >
+                        <SafeImage
+                          src={driveThumbUrl}
+                          alt={currentTrack.name}
+                          className="w-full h-full object-cover"
+                          fallbackIcon="fa-film"
+                          draggable={false}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/20 flex flex-col items-center justify-end p-3 text-center">
+                          <div className="bg-[#12121e]/90 border border-amber-500/40 rounded-xl px-3 py-2 max-w-[92%] shadow-xl backdrop-blur-sm">
+                            <div className="flex items-center justify-center gap-1.5 text-amber-300 text-xs font-bold mb-0.5">
+                              <i className="fa-solid fa-lock"></i>
+                              <span>শুধুমাত্র অ্যাডমিন ও কো-অ্যাডমিনের জন্য</span>
+                            </div>
+                            <p className="text-[10px] text-zinc-300 m-0 leading-snug">
+                              গুগল ড্রাইভ ভিডিওর থাম্বনেইল দেখতে পারবেন, তবে চালু বা ডাউনলোড করা যাবে না।
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : embedData.platform === 'direct' ? (
+                      <video
+                        src={embedData.embedUrl}
+                        controls
+                        autoPlay={isPlaying}
+                        className="w-full h-full object-contain bg-black rounded-lg"
+                      />
+                    ) : (
+                      <iframe
+                        id="ytIframe"
+                        src={embedData.embedUrl}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                        title={currentTrack.name}
+                      />
+                    )}
+                    {/* Platform Badge Overlay */}
+                    <div
+                      className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 shadow-md backdrop-blur-sm pointer-events-none"
+                      style={{
+                        backgroundColor: 'rgba(18, 18, 30, 0.85)',
+                        color: embedData.platformColor,
+                        border: `1px solid ${embedData.platformColor}55`,
+                      }}
+                    >
+                      <i className={embedData.platformIcon}></i>
+                      <span>{embedData.platformLabel}</span>
+                    </div>
+                  </div>
+
+                  {/* Direct Open in Platform (Hidden for restricted Google Drive videos) */}
+                  {!isDriveRestricted && (
+                    <div className="video-action-bar" style={{ marginBottom: '8px' }}>
+                      <a
+                        id="directYtLink"
+                        href={embedData.directUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-direct-yt"
+                        style={{
+                          borderColor: `${embedData.platformColor}55`,
+                        }}
+                      >
+                        <i className={embedData.platformIcon} style={{ color: embedData.platformColor }}></i>{' '}
+                        {embedData.platformLabel}-এ সরাসরি খুলুন
+                      </a>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {/* Video / Tutorial Info */}
+            <div className="track-info">
+              <div className="track-title" id="trackTitle">
+                {currentTrack ? currentTrack.name : 'ভিডিও নির্বাচন করুন...'}
+              </div>
+              <div className="track-artist" id="trackArtist">
+                ক্যাটাগরি: {currentTrack ? currentTrack.folder || 'সাধারণ' : 'সাধারণ'}
+              </div>
+            </div>
+
+            {/* Video Description / Text (Non-admin users see "Paid Vedio" for Google Drive videos) */}
+            {isGoogleDriveTrack(currentTrack) && !hasAdminPrivilege ? (
+              <div className="bg-[#24243b]/95 border border-amber-500/40 rounded-xl p-3 my-2 text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap shadow-inner relative overflow-hidden">
+                <div className="text-[11px] font-bold text-amber-400 mb-1 flex items-center gap-1.5">
+                  <i className="fa-solid fa-file-lines text-xs"></i>
+                  <span>ভিডিও নোট / বিবরণ</span>
+                </div>
+                <p className="text-amber-300 font-bold text-xs leading-relaxed m-0">Paid Vedio</p>
+                {currentTrack?.description?.trim() && (
+                  <p className="text-zinc-300 text-xs leading-relaxed m-0 mt-1">{currentTrack.description}</p>
+                )}
+              </div>
+            ) : currentTrack?.description?.trim() ? (
+              <div className="bg-[#24243b]/95 border border-[#00d2ff]/30 rounded-xl p-3 my-2 text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap shadow-inner relative overflow-hidden">
+                <div className="text-[11px] font-bold text-[#00d2ff] mb-1 flex items-center gap-1.5">
+                  <i className="fa-solid fa-file-lines text-xs"></i>
+                  <span>ভিডিও নোট / বিবরণ</span>
+                </div>
+                <p className="text-zinc-200 text-xs leading-relaxed m-0">{currentTrack.description}</p>
+              </div>
+            ) : null}
+
+            {/* Controls (Shuffle, Previous, Play/Pause, Next, Repeat) */}
+            <div className="controls" style={{ marginBottom: '14px' }}>
+              <button
+                id="shuffleBtn"
+                title="শাফল"
+                className={isShuffle ? 'active-mode' : ''}
+                onClick={handleShuffleToggle}
+              >
+                <i className="fa-solid fa-shuffle"></i>
+              </button>
+              <button id="prevBtn" title="পূর্ববর্তী" onClick={handlePrev}>
+                <i className="fa-solid fa-backward-step"></i>
+              </button>
+              <button
+                id="playPauseBtn"
+                className="play-pause-btn"
+                title="প্লে/পজ"
+                onClick={handlePlayPause}
+              >
+                <i
+                  className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}
+                  id="playIcon"
+                />
+              </button>
+              <button id="nextBtn" title="পরবর্তী" onClick={handleNext}>
+                <i className="fa-solid fa-forward-step"></i>
+              </button>
+              <button
+                id="repeatBtn"
+                title="রিপিট"
+                className={repeatMode !== 'normal' ? 'active-mode' : ''}
+                onClick={handleRepeatToggle}
+              >
+                {repeatMode === 'repeat-one' ? (
+                  <i className="fa-solid fa-1"></i>
+                ) : (
+                  <i className="fa-solid fa-repeat"></i>
+                )}
+              </button>
+            </div>
+
+            {/* Filter & Search */}
+            <div className="filter-section">
+              <div className="search-box">
+                <i className="fa-solid fa-magnifying-glass"></i>
+                <input
+                  type="text"
+                  id="searchInput"
+                  className="search-input"
+                  placeholder="ভিডিও বা ক্যাটাগরি খুঁজুন..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+              <div className="folder-row">
+                <select
+                  id="folderSelect"
+                  className="folder-select"
+                  value={currentFilter}
+                  onChange={(e) => setCurrentFilter(e.target.value)}
+                >
+                  <option value="all">📁 সব ক্যাটাগরি ({videos.length})</option>
+                  {allVideoFolders.map((f) => {
+                    const count = videos.filter((t) => t.folder === f).length;
+                    return (
+                      <option key={f} value={f}>
+                        📁 {f} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {/* Folder Description when filtered by specific folder (Requirement 2) */}
+              {currentFilter !== 'all' && getFolderDescription(currentFilter) && (
+                <div className="bg-[#212136] border-l-2 border-[#00d2ff] p-2.5 rounded-r-xl text-xs text-zinc-300 leading-relaxed">
+                  <div className="text-[10px] text-[#00d2ff] font-bold uppercase tracking-wider mb-0.5">
+                    ফোল্ডার বিবরণ
+                  </div>
+                  <div>{getFolderDescription(currentFilter)}</div>
+                </div>
+              )}
+            </div>
+
+            {/* Video List */}
+            <div className="playlist-container" id="playlist" style={{ maxHeight: '230px' }}>
+              {Object.keys(groupedTracks).length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '15px', color: '#888', fontSize: '12px' }}>
+                  কোনো ভিডিও পাওয়া যায়নি
+                </div>
+              ) : (
+                Object.entries(groupedTracks).map(([folderName, tracks]) => {
+                  const folderDesc = getFolderDescription(folderName);
+                  return (
+                    <div key={folderName} className="mb-2">
+                      <div className="category-heading flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <i className="fa-solid fa-folder" style={{ color: '#00d2ff', marginRight: '4px' }}></i>
+                          <span className="truncate">{folderName}</span>
+                          {hasAdminPrivilege && (
+                            <button
+                              type="button"
+                              className="btn-icon-action"
+                              style={{ padding: '2px 6px', fontSize: '11px', marginLeft: '6px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const fItem = folders.find((f) => f.name === folderName) || {
+                                  id: folderName.replace(/\s+/g, '_'),
+                                  name: folderName,
+                                  description: folderDesc || '',
+                                };
+                                handleStartEditFolder(fItem);
+                                setIsFolderModalOpen(true);
+                              }}
+                              title="ফোল্ডার নাম ও বিবরণ এডিট করুন"
+                            >
+                              <i className="fa-solid fa-pen text-[#00d2ff]"></i>
+                            </button>
+                          )}
+                        </span>
+                        <span style={{ fontSize: '10px', color: '#888' }} className="flex-shrink-0">{tracks.length} টি ভিডিও</span>
+                      </div>
+
+                      {/* Folder description under heading (Requirement 2) */}
+                      {folderDesc && currentFilter === 'all' && (
+                        <div className="bg-[#202035] border-l-2 border-[#00d2ff]/60 px-2.5 py-1.5 rounded-r-lg text-[11px] text-zinc-300 mb-2 leading-relaxed">
+                          {folderDesc}
+                        </div>
+                      )}
+
+                      {tracks.map((track) => {
+                        const isActive = track.originalIndex === currentIndex;
+                        const isDriveTrack = isGoogleDriveTrack(track);
+                        const driveThumb = isDriveTrack ? getTrackDriveThumbnailUrl(track) : '';
+                        return (
+                          <div
+                            key={track.id}
+                            className={`playlist-item ${isActive ? 'active' : ''}`}
+                            onClick={() => loadAndPlayTrack(track.originalIndex, true)}
+                          >
+                            <div className="track-left">
+                              {isDriveTrack && driveThumb ? (
+                                <div
+                                  className="w-10 h-7 rounded overflow-hidden flex-shrink-0 border border-amber-500/40 bg-[#10101c] relative select-none"
+                                  onContextMenu={(e) => e.preventDefault()}
+                                >
+                                  <SafeImage
+                                    src={driveThumb}
+                                    alt={track.name}
+                                    className="w-full h-full object-cover"
+                                    fallbackIcon="fa-film"
+                                    draggable={false}
+                                  />
+                                </div>
+                              ) : (
+                                (() => {
+                                  const videoInput = track.videoUrl || track.youtubeId;
+                                  const p = track.platform || detectVideoPlatform(videoInput);
+                                  let iconClass = 'fa-brands fa-youtube';
+                                  let iconColor = '#ff4b4b';
+                                  if (p === 'facebook') {
+                                    iconClass = 'fa-brands fa-facebook';
+                                    iconColor = '#1877f2';
+                                  } else if (p === 'drive') {
+                                    iconClass = 'fa-brands fa-google-drive';
+                                    iconColor = '#fbbc05';
+                                  } else if (p === 'direct') {
+                                    iconClass = 'fa-solid fa-file-video';
+                                    iconColor = '#00d2ff';
+                                  }
+                                  return (
+                                    <i
+                                      className={iconClass}
+                                      style={{
+                                        fontSize: '13px',
+                                        color: isActive ? '#12121e' : iconColor,
+                                      }}
+                                    ></i>
+                                  );
+                                })()
+                              )}
+                              <span className="truncate">{track.name}</span>
+                              {track.description && (
+                                <span
+                                  title="বিবরণ রয়েছে"
+                                  className={`text-[10px] ml-1 ${isActive ? 'text-[#12121e]' : 'text-[#00d2ff]/80'}`}
+                                >
+                                  <i className="fa-solid fa-align-left"></i>
+                                </span>
+                              )}
+                            </div>
+                            <div className="track-right">
+                              {isDriveTrack && !hasAdminPrivilege && (
+                                <span
+                                  title="শুধুমাত্র অ্যাডমিন ও কো-অ্যাডমিন দেখতে পারবেন"
+                                  className={`text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1 ${
+                                    isActive ? 'bg-black/20 text-[#12121e]' : 'bg-amber-500/15 text-amber-300'
+                                  }`}
+                                >
+                                  <i className="fa-solid fa-lock text-[9px]"></i>
+                                </span>
+                              )}
+                              {/* Allowed for both Main Admin and Co-Admin */}
+                              {hasAdminPrivilege && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-icon-action"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openEditModal(track);
+                                    }}
+                                    title="এডিট"
+                                  >
+                                    <i className="fa-solid fa-pen"></i>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-icon-action"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteTrack(track);
+                                    }}
+                                    title="মুছুন"
+                                  >
+                                    <i className="fa-solid fa-trash"></i>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 2: BOOKS CONTENT ==================== */}
+        {activeTab === 'books' && (
+          <div>
+            {/* 1. Book Filter & Search Bar */}
+            <div className="filter-section mt-1 mb-3">
+              <div className="search-box">
+                <i className="fa-solid fa-magnifying-glass text-[#00d2ff]"></i>
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder="বইয়ের নাম বা ফোল্ডার খুঁজুন..."
+                  value={bookSearchQuery}
+                  onChange={(e) => setBookSearchQuery(e.target.value)}
+                />
+              </div>
+              <div className="folder-row">
+                <select
+                  className="folder-select"
+                  value={currentBookFilter}
+                  onChange={(e) => setCurrentBookFilter(e.target.value)}
+                >
+                  <option value="all">📚 সব বইয়ের ফোল্ডার ({books.length})</option>
+                  {allBookFolders.map((bf) => {
+                    const count = books.filter((b) => b.folder === bf).length;
+                    return (
+                      <option key={bf} value={bf}>
+                        📁 {bf} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {/* Book Folder Description when filtered */}
+              {currentBookFilter !== 'all' && getBookFolderDescription(currentBookFilter) && (
+                <div className="bg-[#212136] border-l-2 border-[#00d2ff] p-2.5 rounded-r-xl text-xs text-zinc-300 leading-relaxed mt-2">
+                  <div className="text-[10px] text-[#00d2ff] font-bold uppercase tracking-wider mb-0.5">
+                    বই ফোল্ডার তথ্য
+                  </div>
+                  <div>{getBookFolderDescription(currentBookFilter)}</div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Books List Grouped by Folder in CSS Grid View - Show all covers without container scrollbar, optimized for mobile */}
+            <div className="mb-4 space-y-4 overflow-visible">
+              {Object.keys(groupedBooks).length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '20px', color: '#888', fontSize: '12px' }}>
+                  কোনো বই পাওয়া যায়নি
+                </div>
+              ) : (
+                Object.entries(groupedBooks).map(([folderName, folderBooks]) => {
+                  const bFolderDesc = getBookFolderDescription(folderName);
+                  return (
+                    <div key={folderName} className="overflow-visible">
+                      <div className="category-heading flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <i className="fa-solid fa-folder-open text-[#00d2ff] mr-1"></i>
+                          <span className="truncate">বই ফোল্ডার: {folderName}</span>
+                          {hasAdminPrivilege && (
+                            <button
+                              type="button"
+                              className="btn-icon-action"
+                              style={{ padding: '2px 6px', fontSize: '11px', marginLeft: '6px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const bfItem = bookFolders.find((bf) => bf.name === folderName) || {
+                                  id: folderName.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_'),
+                                  name: folderName,
+                                  description: bFolderDesc || '',
+                                };
+                                handleStartEditBookFolder(bfItem);
+                                setIsBookFolderModalOpen(true);
+                              }}
+                              title="বই ফোল্ডার নাম ও বিবরণ এডিট করুন"
+                            >
+                              <i className="fa-solid fa-pen text-[#00d2ff]"></i>
+                            </button>
+                          )}
+                        </span>
+                        <span style={{ fontSize: '10px', color: '#888' }} className="flex-shrink-0">{folderBooks.length} টি বই</span>
+                      </div>
+
+                      {bFolderDesc && currentBookFilter === 'all' && (
+                        <div className="bg-[#202035] border-l-2 border-[#00d2ff]/60 px-2.5 py-1.5 rounded-r-lg text-[11px] text-zinc-300 mb-2 leading-relaxed">
+                          {bFolderDesc}
+                        </div>
+                      )}
+
+                      {/* Responsive CSS Grid of All Book Covers (3 cols mobile, 4 cols desktop, no inner scrollbar) */}
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 my-2 overflow-visible">
+                        {folderBooks.map((book) => {
+                          const isActive = book.originalIndex === currentBookIndex;
+                          return (
+                            <div
+                              key={book.id}
+                              className={`bg-[#18182b] hover:bg-[#202038] border ${
+                                isActive ? 'border-[#00d2ff] bg-[#1e1e38] shadow-md' : 'border-white/10'
+                              } rounded-xl sm:rounded-2xl p-1.5 sm:p-2.5 flex flex-col items-center text-center cursor-pointer transition-all hover:-translate-y-0.5 relative group`}
+                              onClick={() => {
+                                setCurrentBookIndex(book.originalIndex);
+                                document.getElementById('pdf-reader-section')?.scrollIntoView({ behavior: 'smooth' });
+                              }}
+                            >
+                              {/* Book cover / thumbnail badge with 14cm x 21.6cm aspect ratio */}
+                              <div
+                                className="w-full aspect-[14/21.6] rounded-lg sm:rounded-xl overflow-hidden flex-shrink-0 shadow-lg border border-amber-500/40 bg-[#161626] relative mb-1.5 sm:mb-2"
+                                onClick={(e) => {
+                                  if (book.coverImage) {
+                                    e.stopPropagation();
+                                    setCoverPreviewModalImage(book.coverImage || null);
+                                  }
+                                }}
+                                title={book.coverImage ? "বড় করে কভার দেখতে ক্লিক করুন" : undefined}
+                              >
+                                <SafeImage
+                                  src={book.coverImage}
+                                  alt={book.name}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                  fallbackIcon="fa-book-open"
+                                />
+                                {book.coverImage && (
+                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                                    <i className="fa-solid fa-magnifying-glass-plus text-xs text-amber-300"></i>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="w-full min-w-0">
+                                <div className="font-bold text-[10.5px] sm:text-xs text-white leading-tight line-clamp-2">
+                                  {book.name}
+                                </div>
+                                {book.author && (
+                                  <div className="text-[9px] sm:text-[10px] text-cyan-300/80 mt-0.5 truncate">
+                                    {book.author}
+                                  </div>
+                                )}
+                                {book.description && (
+                                  <div className="text-[9px] sm:text-[10px] text-zinc-400 mt-0.5 line-clamp-1 italic hidden sm:block">
+                                    {book.description}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 3. PDF Reader Viewer & Action Options (at bottom) */}
+            <div id="pdf-reader-section" className="pt-2 border-t border-white/10">
+              {currentBook ? (
+                <div>
+                  <div
+                    className="w-full bg-[#0e0e1a] rounded-xl overflow-hidden border border-[#00d2ff]/30 shadow-lg relative mb-2"
+                    style={{ height: '420px' }}
+                  >
+                    <iframe
+                      key={`top-${bookViewerMode}-${currentBook.id}`}
+                      src={
+                        bookViewerMode === 'drive'
+                          ? getEmbedPdfUrl(currentBook.url)
+                          : getDocsViewerEmbedUrl(currentBook.url)
+                      }
+                      className="w-full h-full border-0 bg-[#161622]"
+                      title={currentBook.name}
+                      allow="autoplay; fullscreen"
+                    >
+                      এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
+                      <a
+                        href={getDriveDirectViewUrl(currentBook.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#00d2ff] underline font-semibold"
+                      >
+                        গুগল ড্রাইভ বা নতুন ট্যাবে পড়ুন
+                      </a>।
+                    </iframe>
+                  </div>
+
+                  {/* Google Drive Sharing Guidance Notice */}
+                  {extractDriveId(currentBook.url) && (
+                    <div className="w-full bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 mb-2 text-[11px] text-amber-200/90 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
+                        <span>
+                          <strong>ড্রাইভ ফাইল সতর্কতা:</strong> বইটি ড্রাইভে অবশ্যই <u>'Anyone with the link can view'</u> হিসেবে শেয়ার থাকতে হবে। প্রিভিউ না আসলে <strong>'বিকল্প ডক্স'</strong> বা <strong>'ড্রাইভে খুলুন'</strong> চাপুন।
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Book Action Bar (Read & Download & Admin Edit/Delete) */}
+                  <div className="flex items-center justify-center gap-2 flex-wrap mb-2">
+                    {/* Engine Switcher */}
+                    <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-full border border-white/10 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setBookViewerMode('drive')}
+                        className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                          bookViewerMode === 'drive'
+                            ? 'bg-amber-500 text-black font-bold shadow'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        <i className="fa-brands fa-google-drive"></i>
+                        <span>ড্রাইভ</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBookViewerMode('docs')}
+                        className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                          bookViewerMode === 'docs'
+                            ? 'bg-amber-500 text-black font-bold shadow'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                        title="বিকল্প গুগল ডক্স ভিউয়ার"
+                      >
+                        <i className="fa-solid fa-file-pdf"></i>
+                        <span>বিকল্প ডক্স</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsFullscreenReaderOpen(true)}
+                      className="bg-[#00d2ff] hover:bg-cyan-400 text-[#12121e] px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+                    >
+                      <i className="fa-solid fa-book-open text-xs"></i>
+                      <span>পড়তে ক্লিক করুন</span>
+                    </button>
+
+                    <a
+                      href={getDriveDirectViewUrl(currentBook.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="bg-[#25253b] hover:bg-[#00d2ff] hover:text-[#12121e] text-[#00d2ff] border border-[#00d2ff]/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                      title="সরাসরি গুগল ড্রাইভে খুলুন"
+                    >
+                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                      <span>ড্রাইভে খুলুন</span>
+                    </a>
+
+                    <a
+                      href={getDownloadPdfUrl(currentBook.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download
+                      className="bg-emerald-500/20 hover:bg-emerald-500 hover:text-white text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                    >
+                      <i className="fa-solid fa-download"></i>
+                      <span>ডাউনলোড</span>
+                    </a>
+
+                    {currentBook.coverImage && (
+                      <button
+                        type="button"
+                        onClick={() => setCoverPreviewModalImage(currentBook.coverImage || null)}
+                        className="bg-purple-500/20 hover:bg-purple-500 hover:text-white text-purple-300 border border-purple-500/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                        title="বইয়ের কভার দেখতে ক্লিক করুন"
+                      >
+                        <i className="fa-solid fa-image"></i>
+                        <span>কভার ছবি</span>
+                      </button>
+                    )}
+
+                    {/* Admin Edit & Delete Icons */}
+                    {hasAdminPrivilege && (
+                      <div className="flex items-center gap-1.5 bg-[#202038] px-3 py-1.5 rounded-full border border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => openEditBookModal(currentBook)}
+                          className="text-cyan-300 hover:text-white text-xs cursor-pointer px-1"
+                          title="বই এডিট করুন"
+                        >
+                          <i className="fa-solid fa-pen"></i>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBook(currentBook)}
+                          className="text-red-400 hover:text-red-300 text-xs cursor-pointer px-1"
+                          title="বই মুছুন"
+                        >
+                          <i className="fa-solid fa-trash"></i>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Book Info Line */}
+                  <div className="text-center my-2 px-2">
+                    <div className="text-xs font-bold text-white bg-[#1b1b2f] border border-[#00d2ff]/30 rounded-xl px-3 py-2 inline-block shadow">
+                      {currentBook.name} | {currentBook.author || 'শাহানী রাজীব'}
+                    </div>
+                  </div>
+
+                  {/* Optional Book Description / Purchase Notice */}
+                  {currentBook.description?.trim() && (
+                    <div className="bg-[#24243b]/95 border border-[#00d2ff]/30 rounded-xl p-3 my-2 text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap shadow-inner relative overflow-hidden">
+                      <div className="text-[11px] font-bold text-[#00d2ff] mb-1 flex items-center gap-1.5">
+                        <i className="fa-solid fa-circle-info"></i>
+                        <span>বইয়ের বিবরণ / নির্দেশিকা:</span>
+                      </div>
+                      <p className="text-zinc-200 text-xs leading-relaxed m-0">{currentBook.description}</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-[#202033] p-6 rounded-2xl text-center text-zinc-400 text-xs border border-white/5 my-3">
+                  কোনো বই নির্বাচিত নেই
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 3: KHOSRA / DRAFT NOTEPAD ==================== */}
+        {activeTab === 'drafts' && (
+          <div className="pt-1">
+            <KhosraNotepad />
+          </div>
+        )}
+
+        {/* ==================== TAB 4: CONTACTS VIEW ==================== */}
+        {activeTab === 'contacts' && (
+          <div className="bg-[#141424] border border-[#00d2ff]/30 rounded-2xl p-4 text-center space-y-4 my-3">
+            {/* Top Search Input with Google-like Autocomplete Suggestions Dropdown */}
+            <div id="contact-search-wrapper" className="relative w-full">
+              <div className="search-box w-full">
+                <i className="fa-solid fa-magnifying-glass text-[#00d2ff]"></i>
+                <input
+                  type="text"
+                  className="search-input w-full"
+                  placeholder="ম্যাজিসিয়ানের নাম দিয়ে খুঁজুন..."
+                  value={contactSearchQuery}
+                  onFocus={() => setIsContactDropdownOpen(true)}
+                  onChange={(e) => {
+                    setContactSearchQuery(e.target.value);
+                    setIsContactDropdownOpen(true);
+                  }}
+                />
+                {contactSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContactSearchQuery('');
+                      setIsContactDropdownOpen(false);
+                    }}
+                    className="text-zinc-400 hover:text-white px-2"
+                    title="মুছে ফেলুন"
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
+                )}
+              </div>
+
+              {/* Search Dropdown Suggestions (Click to open Card View) */}
+              {isContactDropdownOpen && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-[#18182d] border border-[#00d2ff]/40 rounded-xl shadow-2xl max-h-60 overflow-y-auto text-left divide-y divide-white/5">
+                  {displayedContacts.length === 0 ? (
+                    <div className="p-3 text-xs text-zinc-400 text-center">
+                      কোনো ম্যাজিসিয়ান পাওয়া যায়নি
+                    </div>
+                  ) : (
+                    displayedContacts.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedContactId(c.id);
+                          setActiveCardContactId(c.id);
+                          setIsContactDropdownOpen(false);
+                        }}
+                        className="w-full px-3 py-2.5 flex items-center gap-3 hover:bg-[#232342] transition-colors cursor-pointer text-left"
+                      >
+                        <SafeImage
+                          src={c.photo}
+                          alt={c.name}
+                          className="w-8 h-8 rounded-full object-cover border border-[#00d2ff]/40 flex-shrink-0"
+                          fallbackIcon="fa-user"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-white truncate">{c.name}</div>
+                          {(c.phone || c.otherInfo) && (
+                            <div className="text-[10px] text-zinc-400 truncate">
+                              {c.phone || c.otherInfo}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-[#00d2ff] font-semibold flex-shrink-0">
+                          কার্ড দেখুন
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Selected Contact Card View (Opens when clicked from search bar or table row) */}
+            {selectedContact && (
+              <div className="bg-[#1b1b2d] border border-[#00d2ff]/50 rounded-2xl p-6 max-w-lg mx-auto shadow-2xl relative animate-in fade-in duration-150">
+                <button
+                  type="button"
+                  onClick={() => setActiveCardContactId(null)}
+                  className="absolute top-4 left-4 px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-zinc-200 text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
+                  title="কার্ড বন্ধ করুন"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                  <span>বন্ধ করুন</span>
+                </button>
+
+                {hasAdminPrivilege && (
+                  <div className="absolute top-4 right-4 flex items-center gap-1.5">
+                    <button
+                      onClick={() => openEditContactModal(selectedContact)}
+                      className="w-8 h-8 rounded-xl bg-cyan-500/20 hover:bg-cyan-500 hover:text-black text-cyan-300 flex items-center justify-center transition-all shadow"
+                      title="এডিট কন্টাক্ট"
+                    >
+                      <i className="fa-solid fa-pen text-xs"></i>
+                    </button>
+                    {isMainAdmin && (
+                      <button
+                        onClick={() => handleDeleteContact(selectedContact)}
+                        className="w-8 h-8 rounded-xl bg-red-500/20 hover:bg-red-500 hover:text-white text-red-300 flex items-center justify-center transition-all shadow"
+                        title="ডিলিট কন্টাক্ট"
+                      >
+                        <i className="fa-solid fa-trash text-xs"></i>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="mb-3 mt-4 flex justify-center">
+                  <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-[#00d2ff] shadow-xl bg-[#10101c]">
+                    <SafeImage
+                      src={selectedContact.photo}
+                      alt={selectedContact.name}
+                      className="w-full h-full object-cover"
+                      fallbackIcon="fa-user"
+                    />
+                  </div>
+                </div>
+
+                <h3 className="text-lg font-bold text-white mb-1">{selectedContact.name}</h3>
+                {selectedContact.otherInfo && (
+                  <p className="text-xs text-cyan-300/90 mb-4 italic">{selectedContact.otherInfo}</p>
+                )}
+
+                <div className="space-y-2 text-left max-w-sm mx-auto pt-2 border-t border-white/10">
+                  {selectedContact.phone && (
+                    <a
+                      href={`https://wa.me/${selectedContact.phone.replace(/[^0-9]/g, '').startsWith('01') ? '88' + selectedContact.phone.replace(/[^0-9]/g, '') : selectedContact.phone.replace(/[^0-9]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 bg-[#12121e] hover:bg-[#1a1a2e] border border-white/10 px-4 py-2.5 rounded-xl text-xs text-zinc-200 transition-colors shadow-sm group"
+                    >
+                      <i className="fa-brands fa-whatsapp text-[#25d366] text-lg w-6 text-center group-hover:scale-110 transition-transform"></i>
+                      <span className="font-semibold flex-1">{selectedContact.phone}</span>
+                      <span className="text-[10px] text-emerald-400/90 font-medium bg-emerald-500/10 px-2 py-0.5 rounded-md">মেসেজ দিন</span>
+                    </a>
+                  )}
+
+                  {selectedContact.email && (
+                    <a
+                      href={`mailto:${selectedContact.email}`}
+                      className="flex items-center gap-3 bg-[#12121e] hover:bg-[#1a1a2e] border border-white/10 px-4 py-2.5 rounded-xl text-xs text-zinc-200 transition-colors shadow-sm"
+                    >
+                      <i className="fa-solid fa-envelope text-[#ea4335] text-base w-6 text-center"></i>
+                      <span className="font-semibold flex-1 truncate">{selectedContact.email}</span>
+                      <span className="text-[10px] text-zinc-400">মেইল</span>
+                    </a>
+                  )}
+
+                  {selectedContact.facebook && (
+                    <a
+                      href={selectedContact.facebook}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 bg-[#12121e] hover:bg-[#1a1a2e] border border-white/10 px-4 py-2.5 rounded-xl text-xs text-zinc-200 transition-colors shadow-sm"
+                    >
+                      <i className="fa-brands fa-facebook text-[#1877f2] text-base w-6 text-center"></i>
+                      <span className="font-semibold flex-1 truncate">ফেসবুক প্রোফাইল / পেজ</span>
+                      <i className="fa-solid fa-arrow-up-right-from-square text-[10px] text-zinc-500"></i>
+                    </a>
+                  )}
+
+                  {selectedContact.youtube && (
+                    <a
+                      href={selectedContact.youtube}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 bg-[#12121e] hover:bg-[#1a1a2e] border border-white/10 px-4 py-2.5 rounded-xl text-xs text-zinc-200 transition-colors shadow-sm"
+                    >
+                      <i className="fa-brands fa-youtube text-[#ff0000] text-base w-6 text-center"></i>
+                      <span className="font-semibold flex-1 truncate">ইউটিউব চ্যানেল</span>
+                      <i className="fa-solid fa-arrow-up-right-from-square text-[10px] text-zinc-500"></i>
+                    </a>
+                  )}
+
+                  {selectedContact.website && (
+                    <a
+                      href={selectedContact.website}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 bg-[#12121e] hover:bg-[#1a1a2e] border border-white/10 px-4 py-2.5 rounded-xl text-xs text-zinc-200 transition-colors shadow-sm"
+                    >
+                      <i className="fa-solid fa-globe text-[#00d2ff] text-base w-6 text-center"></i>
+                      <span className="font-semibold flex-1 truncate">অফিশিয়াল ওয়েবসাইট</span>
+                      <i className="fa-solid fa-arrow-up-right-from-square text-[10px] text-zinc-500"></i>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Always-Visible All Contacts Table View (Sorted A - Z) */}
+            <div>
+              <div className="flex items-center justify-between px-1 mb-1.5 text-[11px] text-zinc-400">
+                <span className="font-semibold text-[#00d2ff]">
+                  <i className="fa-solid fa-table mr-1"></i>
+                  সকল কন্টাক্ট তালিকা (A - Z ক্রমানুসারে: {sortedContacts.length} জন)
+                </span>
+                <span>নামে ক্লিক করে কার্ড দেখুন</span>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-white/10 bg-[#10101c]">
+                <table className="w-full text-left text-xs text-zinc-300">
+                  <thead className="bg-[#1b1b2d] text-[#00d2ff] border-b border-white/10 uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="p-3 w-10">#</th>
+                      <th className="p-3">ছবি ও নাম</th>
+                      <th className="p-3">মোবাইল</th>
+                      <th className="p-3">ই-মেইল</th>
+                      <th className="p-3">সোশ্যাল লিংক</th>
+                      {hasAdminPrivilege && <th className="p-3 text-right">অ্যাকশন</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {sortedContacts.length === 0 ? (
+                      <tr>
+                        <td colSpan={hasAdminPrivilege ? 6 : 5} className="p-4 text-center text-zinc-500">
+                          কোনো কন্টাক্ট পাওয়া যায়নি
+                        </td>
+                      </tr>
+                    ) : (
+                      sortedContacts.map((c, idx) => (
+                        <tr
+                          key={c.id}
+                          onClick={() => {
+                            setSelectedContactId(c.id);
+                            setActiveCardContactId(c.id);
+                          }}
+                          className={`hover:bg-[#18182b] transition-colors cursor-pointer ${
+                            selectedContact?.id === c.id ? 'bg-[#1a2238]' : ''
+                          }`}
+                        >
+                          <td className="p-3 text-zinc-500 font-mono text-[11px]">{idx + 1}</td>
+                          <td className="p-3 flex items-center gap-2.5">
+                            <SafeImage
+                              src={c.photo}
+                              alt={c.name}
+                              className="w-8 h-8 rounded-full object-cover border border-[#00d2ff]/40 flex-shrink-0"
+                              fallbackIcon="fa-user"
+                            />
+                            <span className="font-bold text-white">{c.name}</span>
+                          </td>
+                          <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                            {c.phone ? (
+                              <a
+                                href={`https://wa.me/${c.phone.replace(/[^0-9]/g, '').startsWith('01') ? '88' + c.phone.replace(/[^0-9]/g, '') : c.phone.replace(/[^0-9]/g, '')}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-[#25d366] transition-colors"
+                                title="হোয়াটসঅ্যাপে মেসেজ পাঠান"
+                              >
+                                <i className="fa-brands fa-whatsapp text-[#25d366] text-sm"></i>
+                                <span>{c.phone}</span>
+                              </a>
+                            ) : (
+                              'N/A'
+                            )}
+                          </td>
+                          <td className="p-3">{c.email || 'N/A'}</td>
+                          <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2">
+                              {c.facebook && (
+                                <a href={c.facebook} target="_blank" rel="noopener noreferrer" className="text-[#1877f2] hover:scale-110" title="Facebook">
+                                  <i className="fa-brands fa-facebook text-sm"></i>
+                                </a>
+                              )}
+                              {c.youtube && (
+                                <a href={c.youtube} target="_blank" rel="noopener noreferrer" className="text-[#ff0000] hover:scale-110" title="YouTube">
+                                  <i className="fa-brands fa-youtube text-sm"></i>
+                                </a>
+                              )}
+                              {c.website && (
+                                <a href={c.website} target="_blank" rel="noopener noreferrer" className="text-[#00d2ff] hover:scale-110" title="Website">
+                                  <i className="fa-solid fa-globe text-sm"></i>
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                          {hasAdminPrivilege && (
+                            <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => openEditContactModal(c)}
+                                  className="p-1.5 bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500 hover:text-black rounded-lg transition-all"
+                                  title="এডিট"
+                                >
+                                  <i className="fa-solid fa-pen text-[10px]"></i>
+                                </button>
+                                {isMainAdmin && (
+                                  <button
+                                    onClick={() => handleDeleteContact(c)}
+                                    className="p-1.5 bg-red-500/20 text-red-300 hover:bg-red-500 hover:text-white rounded-lg transition-all"
+                                    title="ডিলিট"
+                                  >
+                                    <i className="fa-solid fa-trash text-[10px]"></i>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Bottom Footer Options: Excel & PDF Download Buttons */}
+            <div className="pt-3 border-t border-white/10 flex items-center justify-center gap-3 flex-wrap">
+              {hasAdminPrivilege && (
+                <button
+                  onClick={handleDownloadExcel}
+                  className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-sm cursor-pointer"
+                  title="এক্সেল শিট এ ডাউনলোড করুন"
+                >
+                  <i className="fa-solid fa-file-excel text-emerald-400 text-sm"></i>
+                  <span>এক্সেল ডাউনলোড</span>
+                </button>
+              )}
+              <button
+                onClick={handleDownloadContactsPDF}
+                className="bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white border border-purple-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-sm cursor-pointer"
+                title="কন্টাক্ট তালিকা টেবিল ভিউ এর মতো পিডিএফ ডাউনলোড করুন"
+              >
+                <i className="fa-solid fa-file-pdf text-purple-400 text-sm"></i>
+                <span>পিডিএফ ডাউনলোড</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 5: GIMMICK MARKETPLACE ==================== */}
+        {activeTab === 'gimmick' && (
+          <div className="bg-[#141424] border border-[#00d2ff]/30 rounded-2xl p-3 sm:p-4 my-3">
+            <GimmickPage
+              hasAdminPrivilege={hasAdminPrivilege}
+              isMainAdmin={isMainAdmin}
+              showToast={showToast}
+              workspaceToken={workspaceToken}
+              workspaceUserEmail={workspaceUserEmail}
+              isConnectingWorkspace={isConnectingWorkspace}
+              ensureWorkspaceToken={ensureWorkspaceToken}
+              onWorkspaceTokenInvalidated={resetWorkspaceToken}
+              getCachedToken={getWorkspaceAccessToken}
+              openAddSignal={gimmickAddSignal}
+            />
+          </div>
+        )}
+
+        {/* Social Media Links at Bottom */}
+        <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-col items-center gap-2">
+          <span className="text-[10px] text-zinc-400 font-medium tracking-wide">
+            যোগাযোগ ও সোশ্যাল মিডিয়া
+          </span>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {SOCIAL_ITEMS.map((item) => (
+              <a
+                key={item.name}
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs text-zinc-300 transition-all duration-200 bg-[#25253b] hover:scale-110 border border-white/10 ${item.color} shadow-sm`}
+                title={item.name}
+              >
+                <i className={item.icon}></i>
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ============================================================== */}
+      {/* ========================== MODALS ============================ */}
+      {/* ============================================================== */}
+
+      {/* Admin / Co-Admin Login Modal */}
+      {isLoginModalOpen && (
+        <div className="modal-overlay" id="loginModal">
+          <div className="modal-card" style={{ maxWidth: '380px' }}>
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-user-shield text-[#00d2ff]"></i> এডমিন / কো-এডমিন লগইন
+              </h3>
+              <button
+                className="modal-close"
+                onClick={() => {
+                  setIsLoginModalOpen(false);
+                  setLoginError('');
+                }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleLoginSubmit}>
+              <div className="modal-body">
+                <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
+                  ভিডিও ও বই পরিচালনা করতে আপনার নির্দিষ্ট ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
+                </p>
+
+                {loginError && (
+                  <div className="bg-red-500/20 border border-red-500/50 text-red-300 text-xs px-3 py-2 rounded-lg mb-3 flex items-center gap-2">
+                    <i className="fa-solid fa-circle-exclamation text-sm"></i>
+                    <span>{loginError}</span>
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label>ইমেইল এড্রেস:</label>
+                  <input
+                    type="email"
+                    className="form-control"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="email@example.com"
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>পাসওয়ার্ড:</label>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      className="form-control"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="পাসওয়ার্ড দিন..."
+                      required
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((p) => !p)}
+                      className="absolute right-3 text-zinc-400 hover:text-white text-xs cursor-pointer"
+                      title={showPassword ? 'লুকান' : 'দেখুন'}
+                    >
+                      <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => {
+                    setIsLoginModalOpen(false);
+                    setLoginError('');
+                  }}
+                >
+                  বাতিল
+                </button>
+                <button type="submit" className="btn-submit">
+                  লগইন করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Co-Admin Management Modal (Main Admin Only) */}
+      {isMainAdmin && isCoAdminModalOpen && (
+        <div className="modal-overlay" id="coAdminModal">
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-users-gear text-purple-400"></i> কো-এডমিন পরিচালনা
+              </h3>
+              <button
+                className="modal-close"
+                onClick={() => setIsCoAdminModalOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p className="text-[11px] text-zinc-300 mb-3 leading-relaxed">
+                যাদের কো-এডমিন বানাতে চান তাদের ইমেইল ও পাসওয়ার্ড লিখে যুক্ত করুন। লিংক শেয়ার করার পর তারা এই ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করে ভিডিও ও বই যোগ করতে পারবে।
+              </p>
+
+              {coAdminFormError && (
+                <div className="bg-red-500/20 border border-red-500/50 text-red-300 text-xs px-3 py-1.5 rounded-lg mb-3">
+                  {coAdminFormError}
+                </div>
+              )}
+
+              {/* Add New Co-Admin Form */}
+              <form
+                onSubmit={handleAddCoAdmin}
+                className="bg-[#27273d] p-3 rounded-xl border border-purple-500/25 mb-4"
+              >
+                <div className="text-xs font-bold text-purple-300 mb-2 flex items-center gap-1.5">
+                  <i className="fa-solid fa-user-plus"></i> নতুন কো-এডমিন তৈরি করুন:
+                </div>
+
+                <div className="form-group mb-2">
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="নাম বা নোট (ঐচ্ছিক, যেমন: আরিফ - সহকর্মী)"
+                    value={newCoAdminNote}
+                    onChange={(e) => setNewCoAdminNote(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+                  <div>
+                    <input
+                      type="email"
+                      className="form-control"
+                      placeholder="কো-এডমিন ইমেইল..."
+                      value={newCoAdminEmail}
+                      onChange={(e) => setNewCoAdminEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showNewCoAdminPass ? 'text' : 'password'}
+                      className="form-control"
+                      placeholder="পাসওয়ার্ড নির্ধারণ..."
+                      value={newCoAdminPassword}
+                      onChange={(e) => setNewCoAdminPassword(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewCoAdminPass((p) => !p)}
+                      className="absolute right-2 text-zinc-400 hover:text-white text-xs cursor-pointer"
+                    >
+                      <i
+                        className={`fa-solid ${
+                          showNewCoAdminPass ? 'fa-eye-slash' : 'fa-eye'
+                        }`}
+                      ></i>
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn-submit w-full"
+                  style={{
+                    background: 'linear-gradient(90deg, #9333ea, #00d2ff)',
+                    color: '#fff',
+                    padding: '7px 12px',
+                  }}
+                >
+                  <i className="fa-solid fa-plus mr-1"></i> কো-এডমিন যুক্ত করুন
+                </button>
+              </form>
+
+              {/* Co-Admins List */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-zinc-300 flex justify-between items-center px-1">
+                  <span>সক্রিয় কো-এডমিন তালিকা:</span>
+                  <span className="text-[10px] text-zinc-400">({coAdmins.length} জন)</span>
+                </div>
+
+                {coAdmins.length === 0 ? (
+                  <div className="text-center py-4 bg-[#232338] rounded-xl text-zinc-400 text-xs">
+                    এখনও কোনো কো-এডমিন যুক্ত করা হয়নি।
+                  </div>
+                ) : (
+                  coAdmins.map((ca) => (
+                    <div
+                      key={ca.id}
+                      className="bg-[#242438] border border-white/5 p-2.5 rounded-xl flex justify-between items-center text-xs"
+                    >
+                      <div className="overflow-hidden mr-2">
+                        <div className="font-bold text-white flex items-center gap-1.5 truncate">
+                          <i className="fa-solid fa-user-check text-purple-400 text-[11px]"></i>
+                          <span>{ca.email}</span>
+                        </div>
+                        <div className="text-[10px] text-zinc-400 flex items-center gap-2 mt-0.5">
+                          {ca.note && <span>নোট: {ca.note}</span>}
+                          <span>
+                            পাসওয়ার্ড:{' '}
+                            <code className="bg-black/40 px-1 rounded text-purple-300">
+                              {ca.password}
+                            </code>
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        className="btn-icon-action"
+                        onClick={() => handleDeleteCoAdmin(ca.id, ca.email)}
+                        title="কো-এডমিন মুছুন"
+                        style={{ color: '#ff6666' }}
+                      >
+                        <i className="fa-solid fa-trash"></i>
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn-cancel"
+                onClick={() => setIsCoAdminModalOpen(false)}
+              >
+                সম্পন্ন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Folder Manager Modal (with Text/Description - Requirement 2) */}
+      {hasAdminPrivilege && isFolderModalOpen && (
+        <div className="modal-overlay" id="folderModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-folder-tree"></i> ভিডিও ক্যাটাগরি ও বিবরণ
+              </h3>
+              <button className="modal-close" onClick={() => setIsFolderModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <div className="modal-body">
+              {/* Create New Folder with optional description */}
+              <div className="bg-[#26263d] p-3 rounded-xl border border-white/5 mb-3">
+                <div className="text-xs font-bold text-[#00d2ff] mb-2">
+                  <i className="fa-solid fa-plus-circle mr-1"></i> নতুন ভিডিও ফোল্ডার তৈরি:
+                </div>
+                <div className="form-group mb-2">
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="ফোল্ডারের নাম (যেমন: গণিত ম্যাজিক)..."
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                  />
+                </div>
+                <div className="form-group mb-2">
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    placeholder="ফোল্ডার বিবরণ / টেক্সট (ঐচ্ছিক)..."
+                    value={newFolderDesc}
+                    onChange={(e) => setNewFolderDesc(e.target.value)}
+                  />
+                </div>
+                <button className="btn-submit w-full" onClick={handleCreateFolder}>
+                  ফোল্ডার তৈরি করুন
+                </button>
+              </div>
+
+              {/* Edit Existing Folder Sub-Form */}
+              {editingFolderId && (
+                <div className="bg-[#2f2f4a] p-3 rounded-xl border border-[#00d2ff]/40 mb-3">
+                  <div className="text-xs font-bold text-[#00d2ff] mb-2 flex items-center justify-between">
+                    <span>ফোল্ডার তথ্য পরিবর্তন:</span>
+                    <button
+                      className="text-zinc-400 hover:text-white text-xs"
+                      onClick={() => setEditingFolderId(null)}
+                    >
+                      বাতিল
+                    </button>
+                  </div>
+                  <div className="form-group mb-2">
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={editFolderName}
+                      onChange={(e) => setEditFolderName(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group mb-2">
+                    <textarea
+                      className="form-control"
+                      rows={2}
+                      placeholder="ফোল্ডার বিবরণ / টেক্সট..."
+                      value={editFolderDesc}
+                      onChange={(e) => setEditFolderDesc(e.target.value)}
+                    />
+                  </div>
+                  <button className="btn-submit w-full" onClick={handleSaveEditFolder}>
+                    আপডেট সংরক্ষণ করুন
+                  </button>
+                </div>
+              )}
+
+              {/* Folder list */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-zinc-300">বিদ্যমান ফোল্ডারসমূহ:</div>
+                {folders.map((f) => {
+                  const count = videos.filter((t) => t.folder === f.name).length;
+                  return (
+                    <div
+                      key={f.id}
+                      className="bg-[#242438] p-2.5 rounded-xl border border-white/5 flex flex-col gap-1 text-xs"
+                    >
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <strong className="text-[#00d2ff]">📁 {f.name}</strong>{' '}
+                          <span className="text-[10px] text-zinc-400">({count}টি ভিডিও)</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            className="btn-icon-action"
+                            onClick={() => handleStartEditFolder(f)}
+                            title="এডিট"
+                          >
+                            <i className="fa-solid fa-pen text-xs"></i>
+                          </button>
+                          <button
+                            className="btn-icon-action"
+                            onClick={() => handleDeleteFolder(f)}
+                            title="মুছুন"
+                            style={{ color: '#ff6666' }}
+                          >
+                            <i className="fa-solid fa-trash text-xs"></i>
+                          </button>
+                        </div>
+                      </div>
+                      {f.description && (
+                        <div className="text-[10px] text-zinc-300 bg-black/20 p-1.5 rounded">
+                          {f.description}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setIsFolderModalOpen(false)}>
+                সম্পন্ন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Video Modal (with YouTube / Facebook / Google Drive Support) */}
+      {hasAdminPrivilege && isAddTrackModalOpen && (
+        <div className="modal-overlay" id="addTrackModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-film text-[#00d2ff]"></i> ভিডিও যোগ করুন (YouTube / Facebook / Drive)
+              </h3>
+              <button className="modal-close" onClick={() => setIsAddTrackModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="form-group">
+                <label>ক্যাটাগরি / ফোল্ডার নির্বাচন:</label>
+                <select
+                  className="form-control"
+                  value={modalSelectedFolder}
+                  onChange={(e) => setModalSelectedFolder(e.target.value)}
+                >
+                  {allVideoFolders.map((f) => (
+                    <option key={f} value={f}>
+                      📁 {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    style={{
+                      background: addMode === 'single' ? '#00d2ff' : '#2a2a40',
+                      color: addMode === 'single' ? '#12121e' : '#00d2ff',
+                    }}
+                    onClick={() => setAddMode('single')}
+                  >
+                    একটি ভিডিও
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    style={{
+                      background: addMode === 'bulk' ? '#00d2ff' : '#2a2a40',
+                      color: addMode === 'bulk' ? '#12121e' : '#00d2ff',
+                    }}
+                    onClick={() => setAddMode('bulk')}
+                  >
+                    বাল্ক পেস্ট (একাধিক)
+                  </button>
+                </div>
+              </div>
+
+              {addMode === 'single' ? (
+                <div>
+                  <div className="form-group">
+                    <label>ভিডিওর নাম / শিরোনাম:</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="ভিডিওর নাম..."
+                      value={singleTrackName}
+                      onChange={(e) => setSingleTrackName(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>ভিডিও লিংক বা আইডি (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ):</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="ইউটিউব, ফেসবুক ভিডিও লিংক অথবা গুগল ড্রাইভ ভিডিও লিংক পেস্ট করুন..."
+                      value={singleTrackUrl}
+                      onChange={(e) => setSingleTrackUrl(e.target.value)}
+                    />
+                    {singleTrackUrl.trim() && (() => {
+                      const p = detectVideoPlatform(singleTrackUrl.trim());
+                      return (
+                        <div className="mt-1 text-[11px] flex items-center gap-1.5 text-zinc-300">
+                          <span className="text-zinc-400">চিহ্নিত প্ল্যাটফর্ম:</span>
+                          {p === 'youtube' && <span className="text-red-400 font-medium flex items-center gap-1"><i className="fa-brands fa-youtube"></i> YouTube</span>}
+                          {p === 'facebook' && <span className="text-blue-400 font-medium flex items-center gap-1"><i className="fa-brands fa-facebook"></i> Facebook Video</span>}
+                          {p === 'drive' && <span className="text-amber-400 font-medium flex items-center gap-1"><i className="fa-brands fa-google-drive"></i> Google Drive Video</span>}
+                          {p === 'direct' && <span className="text-cyan-400 font-medium flex items-center gap-1"><i className="fa-solid fa-video"></i> Direct Video URL</span>}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                  {/* Requirement 1: Optional text field under video link */}
+                  <div className="form-group">
+                    <label>ভিডিও বিবরণ / টেক্সট (ঐচ্ছিক):</label>
+                    <textarea
+                      className="form-control"
+                      rows={3}
+                      placeholder="এই ভিডিওর সাথে কোনো লেখা বা বিবরণ রাখতে চাইলে এখানে লিখুন..."
+                      value={singleTrackDesc}
+                      onChange={(e) => setSingleTrackDesc(e.target.value)}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="form-group">
+                    <label>প্রতি লাইনে পেস্ট করুন (ঐচ্ছিক: নাম | লিংক | বিবরণ):</label>
+                    <p className="text-[10px] text-zinc-400 mb-1">
+                      ইউটিউব, ফেসবুক ভিডিও লিংক অথবা গুগল ড্রাইভ ভিডিও লিংক সাপোর্ট করে।
+                    </p>
+                    <textarea
+                      className="form-control"
+                      rows={5}
+                      placeholder={`ভিডিও ১ | https://youtu.be/jTtdGFSoIZQ | বিবরণ নোট\nফেসবুক ভিডিও | https://www.facebook.com/watch/?v=123456 | বিবরণ\nগুগল ড্রাইভ ভিডিও | https://drive.google.com/file/d/1a2b3c4d5e/preview | বিবরণ`}
+                      value={bulkTrackText}
+                      onChange={(e) => setBulkTrackText(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setIsAddTrackModalOpen(false)}>
+                বাতিল
+              </button>
+              <button className="btn-submit" onClick={handleSubmitNewTracks}>
+                ক্লাউডে যোগ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Video Modal (with YouTube / Facebook / Google Drive Support) */}
+      {hasAdminPrivilege && isEditModalOpen && (
+        <div className="modal-overlay" id="editTrackModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-pen-to-square text-[#00d2ff]"></i> ভিডিও তথ্য এডিট করুন
+              </h3>
+              <button className="modal-close" onClick={() => setIsEditModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="form-group">
+                <label>ভিডিওর নাম:</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={editTrackName}
+                  onChange={(e) => setEditTrackName(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label>ভিডিও লিংক বা আইডি (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ):</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={editTrackUrl}
+                  onChange={(e) => setEditTrackUrl(e.target.value)}
+                />
+                {editTrackUrl.trim() && (() => {
+                  const p = detectVideoPlatform(editTrackUrl.trim());
+                  return (
+                    <div className="mt-1 text-[11px] flex items-center gap-1.5 text-zinc-300">
+                      <span className="text-zinc-400">চিহ্নিত প্ল্যাটফর্ম:</span>
+                      {p === 'youtube' && <span className="text-red-400 font-medium flex items-center gap-1"><i className="fa-brands fa-youtube"></i> YouTube</span>}
+                      {p === 'facebook' && <span className="text-blue-400 font-medium flex items-center gap-1"><i className="fa-brands fa-facebook"></i> Facebook Video</span>}
+                      {p === 'drive' && <span className="text-amber-400 font-medium flex items-center gap-1"><i className="fa-brands fa-google-drive"></i> Google Drive Video</span>}
+                      {p === 'direct' && <span className="text-cyan-400 font-medium flex items-center gap-1"><i className="fa-solid fa-video"></i> Direct Video URL</span>}
+                    </div>
+                  );
+                })()}
+              </div>
+              <div className="form-group">
+                <label>ক্যাটাগরি / ফোল্ডার:</label>
+                <select
+                  className="form-control"
+                  value={editTrackFolder}
+                  onChange={(e) => setEditTrackFolder(e.target.value)}
+                >
+                  {allVideoFolders.map((f) => (
+                    <option key={f} value={f}>
+                      📁 {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {/* Requirement 1: Text field under video name & link */}
+              <div className="form-group">
+                <label>ভিডিও বিবরণ / টেক্সট (ঐচ্ছিক):</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  placeholder="ভিডিও সম্পর্কে টেক্সট লিখুন..."
+                  value={editTrackDesc}
+                  onChange={(e) => setEditTrackDesc(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setIsEditModalOpen(false)}>
+                বাতিল
+              </button>
+              <button className="btn-submit" onClick={handleSaveEditedTrack}>
+                সংরক্ষণ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Video Confirmation Modal */}
+      {hasAdminPrivilege && trackToDelete && (
+        <div className="modal-overlay" onClick={() => !isDeletingTrack && setTrackToDelete(null)}>
+          <div className="modal-card max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="text-red-400 flex items-center gap-2">
+                <i className="fa-solid fa-trash-can"></i> ভিডিও মুছে ফেলুন
+              </h3>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => !isDeletingTrack && setTrackToDelete(null)}
+              >
+                &times;
+              </button>
+            </div>
+            <div className="modal-body text-xs text-zinc-200 space-y-2 py-2">
+              <p className="leading-relaxed">
+                আপনি কি নিশ্চিতভাবে <strong className="text-[#00d2ff]">"{trackToDelete.name}"</strong> ভিডিওটি মুছে ফেলতে চান?
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                মুছে ফেললে এটি প্লেলিস্ট এবং ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে সরে যাবে।
+              </p>
+            </div>
+            <div className="modal-footer flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className="btn-cancel"
+                disabled={isDeletingTrack}
+                onClick={() => setTrackToDelete(null)}
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingTrack}
+                onClick={confirmDeleteTrack}
+                className="bg-red-500 hover:bg-red-600 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                {isDeletingTrack ? (
+                  <>
+                    <i className="fa-solid fa-spinner fa-spin"></i>
+                    <span>মুছে ফেলা হচ্ছে...</span>
+                  </>
+                ) : (
+                  <>
+                    <i className="fa-solid fa-trash"></i>
+                    <span>হ্যাঁ, মুছে ফেলুন</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ======================== BOOKS MODALS ======================== */}
+      {/* ============================================================== */}
+
+      {/* Add Book Modal (Requirement 3) */}
+      {hasAdminPrivilege && isAddBookModalOpen && (
+        <div className="modal-overlay" id="addBookModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-book-medical text-[#00d2ff]"></i> নতুন বই যোগ করুন
+              </h3>
+              <button className="modal-close" onClick={() => setIsAddBookModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleAddBookSubmit}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label>বই এর ফোল্ডার / ক্যাটাগরি:</label>
+                  <select
+                    className="form-control"
+                    value={newBookFolder}
+                    onChange={(e) => setNewBookFolder(e.target.value)}
+                  >
+                    {allBookFolders.map((bf) => (
+                      <option key={bf} value={bf}>
+                        📁 {bf}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label>বই:</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="যেমন: পাই টেস্ট"
+                    value={newBookName}
+                    onChange={(e) => setNewBookName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>লেখক:</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="যেমন: শাহানী রাজীব"
+                    value={newBookAuthor}
+                    onChange={(e) => setNewBookAuthor(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>বই এর লিংক (গুগল ড্রাইভ লিংক বা পিডিএফ URL):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="https://drive.google.com/file/d/... বা PDF লিংক"
+                    value={newBookUrl}
+                    onChange={(e) => setNewBookUrl(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
+                    value={newBookCoverImage}
+                    onChange={(e) => setNewBookCoverImage(e.target.value)}
+                  />
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
+                  </p>
+                  {newBookCoverImage.trim() && (
+                    <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
+                      <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
+                        <SafeImage
+                          src={newBookCoverImage.trim()}
+                          alt="কভার প্রিভিউ"
+                          className="w-full h-full object-cover"
+                          fallbackIcon="fa-image"
+                        />
+                      </div>
+                      <div className="text-[11px] text-zinc-300">
+                        <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
+                        <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{newBookCoverImage.trim()}</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-group">
+                  <label>টেক্সট (ঐচ্ছিক):</label>
+                  <textarea
+                    className="form-control"
+                    rows={3}
+                    placeholder="যেমন: বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।"
+                    value={newBookDesc}
+                    onChange={(e) => setNewBookDesc(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => setIsAddBookModalOpen(false)}
+                >
+                  বাতিল
+                </button>
+                <button type="submit" className="btn-submit">
+                  বই যোগ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Book Modal */}
+      {hasAdminPrivilege && isEditBookModalOpen && (
+        <div className="modal-overlay" id="editBookModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-book text-[#00d2ff]"></i> বইয়ের তথ্য এডিট করুন
+              </h3>
+              <button className="modal-close" onClick={() => setIsEditBookModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditedBook}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label>বই এর ফোল্ডার:</label>
+                  <select
+                    className="form-control"
+                    value={editBookFolder}
+                    onChange={(e) => setEditBookFolder(e.target.value)}
+                  >
+                    {allBookFolders.map((bf) => (
+                      <option key={bf} value={bf}>
+                        📁 {bf}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label>বই:</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={editBookName}
+                    onChange={(e) => setEditBookName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>লেখক:</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={editBookAuthor}
+                    onChange={(e) => setEditBookAuthor(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>বই এর লিংক (গুগল ড্রাইভ বা PDF URL):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={editBookUrl}
+                    onChange={(e) => setEditBookUrl(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
+                    value={editBookCoverImage}
+                    onChange={(e) => setEditBookCoverImage(e.target.value)}
+                  />
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
+                  </p>
+                  {editBookCoverImage.trim() && (
+                    <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
+                      <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
+                        <SafeImage
+                          src={editBookCoverImage.trim()}
+                          alt="কভার প্রিভিউ"
+                          className="w-full h-full object-cover"
+                          fallbackIcon="fa-image"
+                        />
+                      </div>
+                      <div className="text-[11px] text-zinc-300">
+                        <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
+                        <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{editBookCoverImage.trim()}</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-group">
+                  <label>টেক্সট (ঐচ্ছিক):</label>
+                  <textarea
+                    className="form-control"
+                    rows={3}
+                    value={editBookDesc}
+                    onChange={(e) => setEditBookDesc(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => setIsEditBookModalOpen(false)}
+                >
+                  বাতিল
+                </button>
+                <button type="submit" className="btn-submit">
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Book Folder Manager Modal */}
+      {hasAdminPrivilege && isBookFolderModalOpen && (
+        <div className="modal-overlay" id="bookFolderModal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <h3>
+                <i className="fa-solid fa-folder-closed text-[#00d2ff]"></i> বই ফোল্ডার পরিচালনা
+              </h3>
+              <button className="modal-close" onClick={() => setIsBookFolderModalOpen(false)}>
+                &times;
+              </button>
+            </div>
+            <div className="modal-body">
+              {/* Create new book folder */}
+              <div className="bg-[#26263d] p-3 rounded-xl border border-white/5 mb-3">
+                <div className="text-xs font-bold text-[#00d2ff] mb-2">
+                  <i className="fa-solid fa-plus-circle mr-1"></i> নতুন বই ফোল্ডার:
+                </div>
+                <div className="form-group mb-2">
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="ফোল্ডারের নাম (যেমন: ম্যাজিক বই)..."
+                    value={newBookFolderName}
+                    onChange={(e) => setNewBookFolderName(e.target.value)}
+                  />
+                </div>
+                <div className="form-group mb-2">
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    placeholder="ফোল্ডার বিবরণ / টেক্সট (ঐচ্ছিক)..."
+                    value={newBookFolderDesc}
+                    onChange={(e) => setNewBookFolderDesc(e.target.value)}
+                  />
+                </div>
+                <button className="btn-submit w-full" onClick={handleCreateBookFolder}>
+                  ফোল্ডার তৈরি করুন
+                </button>
+              </div>
+
+              {/* Edit Book Folder Subform */}
+              {editingBookFolderId && (
+                <div className="bg-[#2f2f4a] p-3 rounded-xl border border-[#00d2ff]/40 mb-3">
+                  <div className="text-xs font-bold text-[#00d2ff] mb-2 flex items-center justify-between">
+                    <span>বই ফোল্ডার আপডেট:</span>
+                    <button
+                      className="text-zinc-400 hover:text-white text-xs"
+                      onClick={() => setEditingBookFolderId(null)}
+                    >
+                      বাতিল
+                    </button>
+                  </div>
+                  <div className="form-group mb-2">
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={editBookFolderNameVal}
+                      onChange={(e) => setEditBookFolderNameVal(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group mb-2">
+                    <textarea
+                      className="form-control"
+                      rows={2}
+                      value={editBookFolderDescVal}
+                      onChange={(e) => setEditBookFolderDescVal(e.target.value)}
+                    />
+                  </div>
+                  <button className="btn-submit w-full" onClick={handleSaveEditBookFolder}>
+                    সংরক্ষণ করুন
+                  </button>
+                </div>
+              )}
+
+              {/* Book folders list */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-zinc-300">বিদ্যমান বই ফোল্ডারসমূহ:</div>
+                {bookFolders.map((bf) => {
+                  const count = books.filter((b) => b.folder === bf.name).length;
+                  return (
+                    <div
+                      key={bf.id}
+                      className="bg-[#242438] p-2.5 rounded-xl border border-white/5 flex flex-col gap-1 text-xs"
+                    >
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <strong className="text-[#00d2ff]">📁 {bf.name}</strong>{' '}
+                          <span className="text-[10px] text-zinc-400">({count}টি বই)</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            className="btn-icon-action"
+                            onClick={() => handleStartEditBookFolder(bf)}
+                            title="এডিট"
+                          >
+                            <i className="fa-solid fa-pen text-xs"></i>
+                          </button>
+                          <button
+                            className="btn-icon-action"
+                            onClick={() => handleDeleteBookFolder(bf)}
+                            title="মুছুন"
+                            style={{ color: '#ff6666' }}
+                          >
+                            <i className="fa-solid fa-trash text-xs"></i>
+                          </button>
+                        </div>
+                      </div>
+                      {bf.description && (
+                        <div className="text-[10px] text-zinc-300 bg-black/20 p-1.5 rounded">
+                          {bf.description}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setIsBookFolderModalOpen(false)}>
+                সম্পন্ন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ==================== FULLSCREEN PDF READER ==================== */}
+      {/* ============================================================== */}
+      {isFullscreenReaderOpen && currentBook && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-md flex flex-col justify-between items-center p-2 sm:p-4 animate-fadeIn"
+          style={{ height: '100vh', margin: 0 }}
+        >
+          {/* Top Control Bar */}
+          <div className="w-full max-w-6xl flex items-center justify-between pb-2.5 border-b border-zinc-800 px-2 flex-wrap gap-2">
+            <div className="flex items-center gap-2 overflow-hidden">
+              <i className="fa-solid fa-book-open text-amber-400 text-lg"></i>
+              <span className="font-bold text-sm sm:text-base text-white truncate max-w-xs sm:max-w-md">
+                {currentBook.name}
+              </span>
+              <span className="text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full hidden sm:inline-block">
+                📁 {currentBook.folder}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Engine Switcher */}
+              <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-lg border border-white/10 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setBookViewerMode('drive')}
+                  className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
+                    bookViewerMode === 'drive'
+                      ? 'bg-amber-500 text-black font-bold shadow'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                  title="স্ট্যান্ডার্ড গুগল ড্রাইভ প্রিভিউ"
+                >
+                  <i className="fa-brands fa-google-drive text-[11px]"></i>
+                  <span className="hidden sm:inline">ড্রাইভ প্রিভিউ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBookViewerMode('docs')}
+                  className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
+                    bookViewerMode === 'docs'
+                      ? 'bg-amber-500 text-black font-bold shadow'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                  title="বিকল্প গুগল ডক্স ভিউয়ার (কুকিজ সমস্যা হলে এটি কাজ করে)"
+                >
+                  <i className="fa-solid fa-file-pdf text-[11px]"></i>
+                  <span className="hidden sm:inline">বিকল্প ডক্স ভিউয়ার</span>
+                </button>
+              </div>
+
+              <a
+                href={getDriveDirectViewUrl(currentBook.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-[#24243b] hover:bg-cyan-500 hover:text-black text-cyan-300 border border-cyan-400/30 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                title="সরাসরি গুগল ড্রাইভে পড়ুন বা খুলুন"
+              >
+                <i className="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+                <span className="hidden sm:inline">ড্রাইভে খুলুন</span>
+              </a>
+              <a
+                href={getDownloadPdfUrl(currentBook.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                download
+                className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                title="বইটি ডাউনলোড করুন"
+              >
+                <i className="fa-solid fa-download text-xs"></i>
+                <span className="hidden sm:inline">ডাউনলোড</span>
+              </a>
+              <button
+                onClick={() => setIsFullscreenReaderOpen(false)}
+                className="bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white border border-red-500/30 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                title="ফুল স্ক্রিন বন্ধ করুন"
+              >
+                <i className="fa-solid fa-xmark text-sm"></i>
+                <span>বন্ধ</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Google Drive Sharing Guidance Notice */}
+          {extractDriveId(currentBook.url) && (
+            <div className="w-full max-w-6xl bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 my-1 text-[11px] text-amber-200/90 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
+                <span>
+                  <strong>ড্রাইভ ফাইল সতর্কতা:</strong> বইটি ড্রাইভে অবশ্যই <u>'Anyone with the link can view'</u> হিসেবে শেয়ার থাকতে হবে। প্রিভিউ না আসলে উপরের <strong>'বিকল্প ডক্স ভিউয়ার'</strong> বাটন বা <strong>'ড্রাইভে খুলুন'</strong> ক্লিক করুন।
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* User's Specified Centered Fullscreen Iframe Viewport */}
+          <div
+            className="w-full flex-1 my-2 flex items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[#12121e] shadow-2xl relative"
+            style={{ width: '92%', height: '88%' }}
+          >
+            <iframe
+              key={`full-${bookViewerMode}-${currentBook.id}`}
+              src={
+                bookViewerMode === 'drive'
+                  ? getEmbedPdfUrl(currentBook.url)
+                  : getDocsViewerEmbedUrl(currentBook.url)
+              }
+              className="w-full h-full border-none bg-[#12121e]"
+              title={currentBook.name}
+              allow="autoplay; fullscreen"
+            >
+              এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
+              <a
+                href={getDriveDirectViewUrl(currentBook.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-amber-400 font-bold underline"
+              >
+                গুগল ড্রাইভে পিডিএফ পড়ুন
+              </a>।
+            </iframe>
+          </div>
+
+          {/* Bottom Footer Info */}
+          <div className="w-full max-w-6xl flex items-center justify-between pt-1.5 text-[11px] text-zinc-400 px-2 flex-wrap gap-2">
+            <span>
+              <i className="fa-regular fa-lightbulb text-amber-400 mr-1"></i>
+              বই পড়ার জন্য মাউস দিয়ে স্ক্রোল করুন অথবা মোবাইল স্ক্রিনে উপরে-নিচে সোয়াইপ করুন।
+            </span>
+            {currentBook.description && (
+              <span className="text-amber-300/80 truncate max-w-lg hidden md:inline">
+                {currentBook.description}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ==================== COVER PREVIEW MODAL ===================== */}
+      {/* ============================================================== */}
+      {coverPreviewModalImage && (
+        <div
+          className="modal-overlay"
+          onClick={() => setCoverPreviewModalImage(null)}
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="relative max-w-md w-full bg-[#1b1b2d] rounded-2xl p-4 border border-amber-500/40 shadow-2xl flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setCoverPreviewModalImage(null)}
+              className="absolute top-3 right-3 text-zinc-400 hover:text-white bg-black/50 hover:bg-black/80 rounded-full w-8 h-8 flex items-center justify-center transition-all cursor-pointer"
+            >
+              &times;
+            </button>
+            <div className="text-xs font-bold text-amber-300 mb-2 flex items-center gap-1.5">
+              <i className="fa-solid fa-image"></i>
+              <span>বইয়ের কভারের মূল ছবি</span>
+            </div>
+            <div className="rounded-xl overflow-hidden shadow-2xl border border-white/10 max-h-[70vh] w-full flex items-center justify-center bg-[#10101c]">
+              <SafeImage
+                src={coverPreviewModalImage}
+                alt="বইয়ের কভার"
+                className="w-full max-h-[70vh] object-contain rounded-xl"
+                fallbackIcon="fa-image"
+              />
+            </div>
+            <button
+              onClick={() => setCoverPreviewModalImage(null)}
+              className="btn-submit mt-3"
+            >
+              বন্ধ করুন
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ================== IOS PWA INSTALL GUIDE ===================== */}
+      {/* ============================================================== */}
+      {isIOSInstallModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => setIsIOSInstallModalOpen(false)}
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="modal-card max-w-sm"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h3 className="text-amber-400 flex items-center gap-2">
+                <i className="fa-brands fa-apple text-lg"></i> আইফোনে অ্যাপ ইনস্টল করুন
+              </h3>
+              <button
+                className="modal-close"
+                onClick={() => setIsIOSInstallModalOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+            <div className="modal-body text-xs text-zinc-300 space-y-3 py-2">
+              <p className="text-zinc-200 leading-relaxed">
+                আপনার আইফোন বা আইপ্যাডে <strong>Midnight Magician</strong> অ্যাপ হিসেবে যুক্ত করতে নিচের ৩টি সহজ ধাপ অনুসরণ করুন:
+              </p>
+              <div className="bg-[#26263e] p-3 rounded-xl border border-white/10 space-y-2">
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-300 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+                    ১
+                  </span>
+                  <span>সাফারি (Safari) ব্রাউজারের নিচের <strong>শেয়ার বাটন</strong> (<i className="fa-solid fa-arrow-up-from-bracket text-cyan-400"></i> Share) ট্যাপ করুন।</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-300 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+                    ২
+                  </span>
+                  <span>মেন্যু স্ক্রোল করে <strong>'Add to Home Screen'</strong> (হোম স্ক্রিনে যোগ করুন <i className="fa-regular fa-square-plus text-amber-400"></i>) নির্বাচন করুন।</span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-300 font-bold flex items-center justify-center flex-shrink-0 text-[11px]">
+                    ৩
+                  </span>
+                  <span>উপরে ডানদিকের <strong>'Add'</strong> বাটনে চাপুন। আপনার ফোনের হোমস্ক্রিনে অ্যাপটি সরাসরি ইনস্টল হয়ে যাবে!</span>
+                </div>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button
+                className="btn-submit w-full"
+                onClick={() => setIsIOSInstallModalOpen(false)}
+              >
+                বুঝেছি, ধন্যবাদ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden Inputs for Google Drive Image Upload & VCF Contact Import */}
+      {/* Hidden input for uploading Contact photo to shahanirajib9 Google Drive */}
+      <input
+        id="contact-drive-photo-input"
+        ref={drivePhotoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleDrivePhotoFileChange}
+      />
+      <input
+        ref={vcfInputRef}
+        type="file"
+        accept=".vcf,text/vcard"
+        className="hidden"
+        onChange={handleVcfFileImport}
+      />
+
+      {/* ============================================================== */}
+      {/* ===================== ADD CONTACT MODAL ====================== */}
+      {/* ============================================================== */}
+      {isAddContactModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            setPendingContactDriveFile(null);
+            setContactDriveUploadError(null);
+            setIsAddContactModalOpen(false);
+          }}
+        >
+          <div className="modal-card max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="text-[#00d2ff] flex items-center gap-2">
+                <i className="fa-solid fa-user-plus text-base"></i> নতুন কন্টাক্ট যোগ করুন
+              </h3>
+              <button
+                className="modal-close"
+                onClick={() => {
+                  setPendingContactDriveFile(null);
+                  setContactDriveUploadError(null);
+                  setIsAddContactModalOpen(false);
+                }}
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Drive storage folder upload & auto-link */}
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 my-1 text-[11px] text-amber-200 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-brands fa-google-drive text-amber-400 text-sm"></i>
+                  <span>স্টোরেজ মুক্ত রাখতে ফাইল/ছবি <strong>shahanirajib9</strong> ড্রাইভে আপলোড করুন:</span>
+                </span>
+                <a
+                  href="https://drive.google.com/drive/folders/1XoDEXGYDyj1akwMF0lytFvUyvrpwwz8o?usp=sharing"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-300 hover:text-amber-200 underline font-semibold text-[10px] shrink-0"
+                >
+                  ড্রাইভ খুলুন
+                </a>
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label
+                    htmlFor={isUploadingDrivePhoto ? undefined : 'contact-drive-photo-input'}
+                    onClick={() => {
+                      setDriveUploadTarget('add');
+                      setContactDriveUploadError(null);
+                    }}
+                    className={`bg-amber-500 hover:bg-amber-400 text-black px-3 py-1.5 rounded-lg font-bold text-[11px] inline-flex items-center gap-1.5 transition-all shadow ${
+                      isUploadingDrivePhoto ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                    }`}
+                  >
+                    {isUploadingDrivePhoto ? (
+                      <>
+                        <i className="fa-solid fa-spinner fa-spin"></i>
+                        <span>আপলোড হচ্ছে...</span>
+                      </>
+                    ) : (
+                      <>
+                        <i className="fa-solid fa-cloud-arrow-up"></i>
+                        <span>ইমেজ আপলোড করুন (অটো লিংক)</span>
+                      </>
+                    )}
+                  </label>
+
+                  {(!workspaceToken && !getWorkspaceAccessToken()) || pendingContactDriveFile ? (
+                    <button
+                      type="button"
+                      disabled={isConnectingWorkspace || isUploadingDrivePhoto}
+                      onClick={() => handleConnectAndUploadContactDrive('add')}
+                      className="bg-white hover:bg-zinc-100 disabled:opacity-60 text-[#1f1f1f] px-2.5 py-1.5 rounded-lg font-semibold text-[11px] inline-flex items-center gap-1.5 shadow cursor-pointer"
+                    >
+                      <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 48 48">
+                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                      </svg>
+                      <span>
+                        {isConnectingWorkspace
+                          ? 'সংযুক্ত হচ্ছে...'
+                          : pendingContactDriveFile
+                            ? 'Google দিয়ে আপলোড সম্পন্ন করুন'
+                            : 'Sign in with Google'}
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+                {workspaceUserEmail && (workspaceToken || getWorkspaceAccessToken()) && (
+                  <span className="text-[10px] text-emerald-300 flex items-center gap-1 truncate max-w-[180px]">
+                    <i className="fa-solid fa-circle-check"></i>
+                    <span className="truncate">{workspaceUserEmail}</span>
+                  </span>
+                )}
+              </div>
+              {contactDriveUploadError && (
+                <div className="text-[10px] text-amber-300 bg-black/30 border border-amber-500/40 rounded-lg px-2 py-1">
+                  {contactDriveUploadError}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleAddContactSubmit} className="modal-body space-y-3 text-xs">
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">নাম: *</label>
+                <input
+                  type="text"
+                  required
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="ম্যাজিসিয়ানের নাম..."
+                  value={newContactName}
+                  onChange={(e) => setNewContactName(e.target.value)}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                  <label className="text-zinc-300 font-semibold">মোবাইল নম্বর:</label>
+                  <div className="flex items-center gap-1.5">
+                    {'contacts' in navigator && (
+                      <button
+                        type="button"
+                        onClick={() => handleNativeDeviceContactPick('add')}
+                        className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <i className="fa-solid fa-mobile-screen-button"></i>
+                        <span>ফোন কন্টাক্ট</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = isPhonePickerOpen === 'add' ? null : 'add';
+                        setIsPhonePickerOpen(next);
+                        if (next && workspaceToken && phoneContactsList.length === 0) {
+                          handleLoadGoogleContacts();
+                        }
+                      }}
+                      className="bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 text-[#00d2ff] border border-[#00d2ff]/40 px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <i className="fa-solid fa-address-book"></i>
+                      <span>{isPhonePickerOpen === 'add' ? 'তালিকা বন্ধ করুন' : 'কন্টাক্ট তালিকা থেকে বাছুন'}</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="+8801..."
+                  value={newContactPhone}
+                  onChange={(e) => setNewContactPhone(e.target.value)}
+                />
+
+                {/* Mobile / Google Contacts Number Picker Dropdown */}
+                {isPhonePickerOpen === 'add' && (
+                  <div className="mt-2 bg-[#161628] border border-[#00d2ff]/35 rounded-xl p-2.5 space-y-2 shadow-xl">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      {!workspaceToken ? (
+                        <button
+                          type="button"
+                          disabled={isConnectingWorkspace || isLoadingPhoneContacts}
+                          onClick={handleLoadGoogleContacts}
+                          className="bg-white hover:bg-zinc-100 text-[#1f1f1f] px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 shadow cursor-pointer"
+                        >
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 48 48">
+                            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                          </svg>
+                          <span>{isLoadingPhoneContacts ? 'লোড হচ্ছে...' : 'Sign in with Google (মোবাইল কন্টাক্ট আনুন)'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isLoadingPhoneContacts}
+                          onClick={handleLoadGoogleContacts}
+                          className="bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 text-[#00d2ff] px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <i className={`fa-solid ${isLoadingPhoneContacts ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                          <span>গুগল কন্টাক্ট রিফ্রেশ ({phoneContactsList.length})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => vcfInputRef.current?.click()}
+                        className="bg-zinc-700/70 hover:bg-zinc-700 text-zinc-200 px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                        title="ফোন থেকে এক্সপোর্ট করা .vcf কন্টাক্ট ফাইল লোড করুন"
+                      >
+                        <i className="fa-solid fa-file-import"></i>
+                        <span>VCF ফাইল</span>
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      className="w-full bg-[#10101c] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-white focus:border-[#00d2ff] outline-none"
+                      placeholder="নাম বা নম্বর লিখে খুঁজুন..."
+                      value={phonePickerSearch}
+                      onChange={(e) => setPhonePickerSearch(e.target.value)}
+                    />
+
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {availablePhoneChoices.length === 0 ? (
+                        <div className="text-[11px] text-zinc-400 text-center py-2">
+                          কোনো নম্বর পাওয়া যায়নি। Google বা VCF থেকে কন্টাক্ট লোড করুন।
+                        </div>
+                      ) : (
+                        availablePhoneChoices.map((entry) => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => handleSelectPickedContact(entry, 'add')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#10101c] hover:bg-[#00d2ff]/15 border border-white/5 hover:border-[#00d2ff]/40 flex items-center justify-between gap-2 transition-all cursor-pointer"
+                          >
+                            <span className="font-semibold text-zinc-100 truncate text-[11px]">{entry.name}</span>
+                            <span className="text-[#00d2ff] font-mono text-[11px] shrink-0">{entry.phone}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ই-মেইল:</label>
+                <input
+                  type="email"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="email@example.com"
+                  value={newContactEmail}
+                  onChange={(e) => setNewContactEmail(e.target.value)}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-zinc-300 font-semibold">ছবির লিংক:</label>
+                  <label
+                    htmlFor={isUploadingDrivePhoto ? undefined : 'contact-drive-photo-input'}
+                    onClick={() => {
+                      setDriveUploadTarget('add');
+                      setContactDriveUploadError(null);
+                    }}
+                    className={`text-[10px] text-amber-300 hover:text-amber-200 flex items-center gap-1 ${
+                      isUploadingDrivePhoto ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                    }`}
+                  >
+                    <i className="fa-solid fa-upload"></i>
+                    <span>ড্রাইভে ছবি আপলোড</span>
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="ড্রাইভে ইমেজ আপলোড করলে অটোমেটিক লিংক আসবে বা পেস্ট করুন..."
+                  value={newContactPhoto}
+                  onChange={(e) => setNewContactPhoto(e.target.value)}
+                />
+                {newContactPhoto.trim() && (
+                  <div className="mt-1.5 flex items-center gap-2 bg-[#161628] p-1.5 rounded-lg border border-white/10">
+                    <SafeImage
+                      src={newContactPhoto}
+                      alt="Preview"
+                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                      fallbackIcon="fa-user"
+                    />
+                    <span className="text-[10px] text-emerald-300 truncate">ছবির লিংক যুক্ত হয়েছে</span>
+                  </div>
+                )}
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ফেসবুক প্রোফাইল লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="https://www.facebook.com/..."
+                  value={newContactFacebook}
+                  onChange={(e) => {
+                    setNewContactFacebook(e.target.value);
+                    if (!newContactPhoto) {
+                      setNewContactPhoto(getFacebookAvatar(e.target.value, ''));
+                    }
+                  }}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ইউটিউব লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="https://youtube.com/..."
+                  value={newContactYoutube}
+                  onChange={(e) => setNewContactYoutube(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ওয়েবসাইট লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="https://..."
+                  value={newContactWebsite}
+                  onChange={(e) => setNewContactWebsite(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">অন্যান্য তথ্য / বিবরণ:</label>
+                <textarea
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none resize-none h-16"
+                  placeholder="সংক্ষিপ্ত পরিচয় বা বিশেষ তথ্য..."
+                  value={newContactOtherInfo}
+                  onChange={(e) => setNewContactOtherInfo(e.target.value)}
+                />
+              </div>
+              <div className="modal-footer pt-2 flex items-center justify-end gap-2">
+                <button type="button" className="btn-small bg-zinc-700 text-white" onClick={() => setIsAddContactModalOpen(false)}>
+                  বাতিল
+                </button>
+                <button type="submit" className="btn-submit bg-gradient-to-r from-[#00d2ff] to-cyan-500 text-black font-bold flex items-center gap-1.5 px-4 py-2 rounded-xl shadow-lg hover:scale-105 transition-all">
+                  <i className="fa-solid fa-bolt-lightning text-xs"></i>
+                  <span>দ্রুত সংরক্ষণ</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* ===================== EDIT CONTACT MODAL ===================== */}
+      {/* ============================================================== */}
+      {isEditContactModalOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            setPendingContactDriveFile(null);
+            setContactDriveUploadError(null);
+            setIsEditContactModalOpen(false);
+          }}
+        >
+          <div className="modal-card max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="text-[#00d2ff] flex items-center gap-2">
+                <i className="fa-solid fa-pen text-base"></i> কন্টাক্ট এডিট করুন
+              </h3>
+              <button
+                className="modal-close"
+                onClick={() => {
+                  setPendingContactDriveFile(null);
+                  setContactDriveUploadError(null);
+                  setIsEditContactModalOpen(false);
+                }}
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Drive storage folder upload & auto-link */}
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 my-1 text-[11px] text-amber-200 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="flex items-center gap-1.5">
+                  <i className="fa-brands fa-google-drive text-amber-400 text-sm"></i>
+                  <span>স্টোরেজ মুক্ত রাখতে ছবি <strong>shahanirajib9</strong> ড্রাইভে আপলোড করুন:</span>
+                </span>
+                <a
+                  href="https://drive.google.com/drive/folders/1XoDEXGYDyj1akwMF0lytFvUyvrpwwz8o?usp=sharing"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-300 hover:text-amber-200 underline font-semibold text-[10px] shrink-0"
+                >
+                  ড্রাইভ খুলুন
+                </a>
+              </div>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label
+                    htmlFor={isUploadingDrivePhoto ? undefined : 'contact-drive-photo-input'}
+                    onClick={() => {
+                      setDriveUploadTarget('edit');
+                      setContactDriveUploadError(null);
+                    }}
+                    className={`bg-amber-500 hover:bg-amber-400 text-black px-2.5 py-1 rounded-lg font-bold text-[10px] inline-flex items-center gap-1 transition-all shadow ${
+                      isUploadingDrivePhoto ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                    }`}
+                  >
+                    <i className={`fa-solid ${isUploadingDrivePhoto ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'}`}></i>
+                    <span>{isUploadingDrivePhoto ? 'আপলোড হচ্ছে...' : 'ইমেজ আপলোড করুন (অটো লিংক)'}</span>
+                  </label>
+                  {(!workspaceToken && !getWorkspaceAccessToken()) || pendingContactDriveFile ? (
+                    <button
+                      type="button"
+                      disabled={isConnectingWorkspace || isUploadingDrivePhoto}
+                      onClick={() => handleConnectAndUploadContactDrive('edit')}
+                      className="bg-white hover:bg-zinc-100 disabled:opacity-60 text-[#1f1f1f] px-2.5 py-1 rounded-lg font-semibold text-[10px] inline-flex items-center gap-1.5 shadow cursor-pointer"
+                    >
+                      <svg className="w-3 h-3 shrink-0" viewBox="0 0 48 48">
+                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                      </svg>
+                      <span>
+                        {isConnectingWorkspace
+                          ? 'সংযুক্ত হচ্ছে...'
+                          : pendingContactDriveFile
+                            ? 'Google দিয়ে আপলোড সম্পন্ন করুন'
+                            : 'Sign in with Google'}
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+                {workspaceUserEmail && (workspaceToken || getWorkspaceAccessToken()) && (
+                  <span className="text-[10px] text-emerald-300 flex items-center gap-1 truncate max-w-[160px]">
+                    <i className="fa-solid fa-circle-check"></i>
+                    <span className="truncate">{workspaceUserEmail}</span>
+                  </span>
+                )}
+              </div>
+              {contactDriveUploadError && (
+                <div className="text-[10px] text-amber-300 bg-black/30 border border-amber-500/40 rounded-lg px-2 py-1">
+                  {contactDriveUploadError}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveEditedContact} className="modal-body space-y-3 text-xs">
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">নাম: *</label>
+                <input
+                  type="text"
+                  required
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactName}
+                  onChange={(e) => setEditContactName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ফেসবুক প্রোফাইল লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactFacebook}
+                  onChange={(e) => setEditContactFacebook(e.target.value)}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-zinc-300 font-semibold">ছবির লিংক:</label>
+                  <label
+                    htmlFor={isUploadingDrivePhoto ? undefined : 'contact-drive-photo-input'}
+                    onClick={() => {
+                      setDriveUploadTarget('edit');
+                      setContactDriveUploadError(null);
+                    }}
+                    className={`text-[10px] text-amber-300 hover:text-amber-200 flex items-center gap-1 ${
+                      isUploadingDrivePhoto ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                    }`}
+                  >
+                    <i className="fa-solid fa-upload"></i>
+                    <span>ড্রাইভে ছবি আপলোড</span>
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  placeholder="ড্রাইভে ইমেজ আপলোড করলে অটোমেটিক লিংক আসবে বা পেস্ট করুন..."
+                  value={editContactPhoto}
+                  onChange={(e) => setEditContactPhoto(e.target.value)}
+                />
+                {editContactPhoto.trim() && (
+                  <div className="mt-1.5 flex items-center gap-2 bg-[#161628] p-1.5 rounded-lg border border-white/10">
+                    <SafeImage
+                      src={editContactPhoto}
+                      alt="Preview"
+                      className="w-9 h-9 rounded-lg object-cover shrink-0"
+                      fallbackIcon="fa-user"
+                    />
+                    <span className="text-[10px] text-emerald-300 truncate">ছবির লিংক যুক্ত হয়েছে</span>
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                  <label className="text-zinc-300 font-semibold">মোবাইল নম্বর:</label>
+                  <div className="flex items-center gap-1.5">
+                    {'contacts' in navigator && (
+                      <button
+                        type="button"
+                        onClick={() => handleNativeDeviceContactPick('edit')}
+                        className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <i className="fa-solid fa-mobile-screen-button"></i>
+                        <span>ফোন কন্টাক্ট</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = isPhonePickerOpen === 'edit' ? null : 'edit';
+                        setIsPhonePickerOpen(next);
+                        if (next && workspaceToken && phoneContactsList.length === 0) {
+                          handleLoadGoogleContacts();
+                        }
+                      }}
+                      className="bg-[#00d2ff]/15 hover:bg-[#00d2ff]/25 text-[#00d2ff] border border-[#00d2ff]/40 px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <i className="fa-solid fa-address-book"></i>
+                      <span>{isPhonePickerOpen === 'edit' ? 'তালিকা বন্ধ করুন' : 'কন্টাক্ট তালিকা থেকে বাছুন'}</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactPhone}
+                  onChange={(e) => setEditContactPhone(e.target.value)}
+                />
+                {isPhonePickerOpen === 'edit' && (
+                  <div className="mt-2 bg-[#161628] border border-[#00d2ff]/35 rounded-xl p-2.5 space-y-2 shadow-xl">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      {!workspaceToken ? (
+                        <button
+                          type="button"
+                          disabled={isConnectingWorkspace || isLoadingPhoneContacts}
+                          onClick={handleLoadGoogleContacts}
+                          className="bg-white hover:bg-zinc-100 text-[#1f1f1f] px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 shadow cursor-pointer"
+                        >
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 48 48">
+                            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                          </svg>
+                          <span>{isLoadingPhoneContacts ? 'লোড হচ্ছে...' : 'Sign in with Google (মোবাইল কন্টাক্ট আনুন)'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isLoadingPhoneContacts}
+                          onClick={handleLoadGoogleContacts}
+                          className="bg-[#00d2ff]/20 hover:bg-[#00d2ff]/30 text-[#00d2ff] px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <i className={`fa-solid ${isLoadingPhoneContacts ? 'fa-spinner fa-spin' : 'fa-rotate'}`}></i>
+                          <span>গুগল কন্টাক্ট রিফ্রেশ ({phoneContactsList.length})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => vcfInputRef.current?.click()}
+                        className="bg-zinc-700/70 hover:bg-zinc-700 text-zinc-200 px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <i className="fa-solid fa-file-import"></i>
+                        <span>VCF ফাইল</span>
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      className="w-full bg-[#10101c] border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-white focus:border-[#00d2ff] outline-none"
+                      placeholder="নাম বা নম্বর লিখে খুঁজুন..."
+                      value={phonePickerSearch}
+                      onChange={(e) => setPhonePickerSearch(e.target.value)}
+                    />
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {availablePhoneChoices.length === 0 ? (
+                        <div className="text-[11px] text-zinc-400 text-center py-2">
+                          কোনো নম্বর পাওয়া যায়নি।
+                        </div>
+                      ) : (
+                        availablePhoneChoices.map((entry) => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => handleSelectPickedContact(entry, 'edit')}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#10101c] hover:bg-[#00d2ff]/15 border border-white/5 hover:border-[#00d2ff]/40 flex items-center justify-between gap-2 transition-all cursor-pointer"
+                          >
+                            <span className="font-semibold text-zinc-100 truncate text-[11px]">{entry.name}</span>
+                            <span className="text-[#00d2ff] font-mono text-[11px] shrink-0">{entry.phone}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ই-মেইল:</label>
+                <input
+                  type="email"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactEmail}
+                  onChange={(e) => setEditContactEmail(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ইউটিউব লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactYoutube}
+                  onChange={(e) => setEditContactYoutube(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">ওয়েবসাইট লিংক:</label>
+                <input
+                  type="text"
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none"
+                  value={editContactWebsite}
+                  onChange={(e) => setEditContactWebsite(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-zinc-300 font-semibold mb-1">অন্যান্য তথ্য:</label>
+                <textarea
+                  className="w-full bg-[#10101c] border border-white/10 rounded-xl px-3 py-2 text-white focus:border-[#00d2ff] outline-none resize-none h-16"
+                  value={editContactOtherInfo}
+                  onChange={(e) => setEditContactOtherInfo(e.target.value)}
+                />
+              </div>
+              <div className="modal-footer pt-2">
+                <button type="button" className="btn-small bg-zinc-700 text-white" onClick={() => setIsEditContactModalOpen(false)}>
+                  বাতিল
+                </button>
+                <button type="submit" className="btn-submit">
+                  সংরক্ষণ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

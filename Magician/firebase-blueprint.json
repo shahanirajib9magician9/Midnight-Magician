@@ -1,0 +1,374 @@
+{
+  "entities": {
+    "tutorialVideo": {
+      "title": "Tutorial Video",
+      "description": "YouTube tutorial video item in Raj Tutorial",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Video document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Title of the tutorial video",
+          "maxLength": 200
+        },
+        "youtubeId": {
+          "type": "string",
+          "description": "Video ID or link (YouTube, Facebook, or Google Drive)",
+          "maxLength": 1000
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Optional full video URL for Facebook or Google Drive videos",
+          "maxLength": 1000
+        },
+        "platform": {
+          "type": "string",
+          "description": "Video platform: youtube, facebook, drive, or direct",
+          "maxLength": 50
+        },
+        "folder": {
+          "type": "string",
+          "description": "Category or folder name",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional notes or text about the video",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "User email or ID of the creator",
+          "maxLength": 100
+        }
+      },
+      "required": ["name", "youtubeId", "folder"]
+    },
+    "categoryFolder": {
+      "title": "Category Folder",
+      "description": "Category or folder for grouping tutorial videos",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Folder document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Folder name",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional description or note for the folder",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["name"]
+    },
+    "tutorialBook": {
+      "title": "Tutorial Book",
+      "description": "PDF book item or Google Drive document",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Book document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Title of the book",
+          "maxLength": 250
+        },
+        "url": {
+          "type": "string",
+          "description": "Google Drive or direct PDF link",
+          "maxLength": 1000
+        },
+        "coverImage": {
+          "type": "string",
+          "description": "Optional book cover image URL or local path",
+          "maxLength": 1000
+        },
+        "category": {
+          "type": "string",
+          "description": "Category such as Poetry, Mathematics, or Tutorials",
+          "maxLength": 100
+        },
+        "folder": {
+          "type": "string",
+          "description": "Book folder / author / category",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional note or purchase instruction",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["name", "url", "folder"]
+    },
+    "bookFolder": {
+      "title": "Book Folder",
+      "description": "Category or author folder for grouping books",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Folder document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Folder name",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional description for the book folder",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["name"]
+    },
+    "adminUser": {
+      "title": "Admin User",
+      "description": "Trusted admin allowed to add and delete videos",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Email address of the administrator"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the user, e.g. owner or admin"
+        }
+      },
+      "required": ["email", "role"]
+    },
+    "coAdminUser": {
+      "title": "Co-Admin User",
+      "description": "Co-admin added by the main admin with email and password",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Co-admin document ID"
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the co-admin",
+          "maxLength": 150
+        },
+        "password": {
+          "type": "string",
+          "description": "Password for the co-admin",
+          "maxLength": 100
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional name or note for the co-admin",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["email", "password"]
+    },
+    "draftNote": {
+      "title": "Draft Note",
+      "description": "Khosra draft note with text, draggable images, formatting, and background styles",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Draft document ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the draft note",
+          "maxLength": 250
+        },
+        "content": {
+          "type": "string",
+          "description": "Rich text and HTML content of the note",
+          "maxLength": 150000
+        },
+        "backgroundStyle": {
+          "type": "string",
+          "description": "Notepad background style: diary or sketchpad",
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated timestamp",
+          "maxLength": 100
+        }
+      },
+      "required": ["title", "content"]
+    },
+    "magicianContact": {
+      "title": "Magician Contact",
+      "description": "Magician contact details with social media links and notes",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Contact document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Magician name",
+          "maxLength": 200
+        },
+        "photo": {
+          "type": "string",
+          "description": "Image URL or Facebook avatar",
+          "maxLength": 1000
+        },
+        "phone": {
+          "type": "string",
+          "description": "Mobile phone number",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address",
+          "maxLength": 200
+        },
+        "facebook": {
+          "type": "string",
+          "description": "Facebook profile link",
+          "maxLength": 1000
+        },
+        "youtube": {
+          "type": "string",
+          "description": "YouTube channel link",
+          "maxLength": 1000
+        },
+        "website": {
+          "type": "string",
+          "description": "Website link",
+          "maxLength": 1000
+        },
+        "otherInfo": {
+          "type": "string",
+          "description": "Other notes or description",
+          "maxLength": 3000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp",
+          "maxLength": 100
+        }
+      },
+      "required": ["name"]
+    },
+    "gimmickProduct": {
+      "title": "Gimmick Product",
+      "description": "Magic gimmick product listed for sale with price, video link, image, and WhatsApp order contact",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Gimmick document ID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Gimmick product name",
+          "maxLength": 200
+        },
+        "price": {
+          "type": "string",
+          "description": "Product price",
+          "maxLength": 100
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "YouTube, Facebook, or Google Drive demo video link",
+          "maxLength": 2000
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Product image link or Google Drive share URL",
+          "maxLength": 2000
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "description": "Seller WhatsApp number for Order Now button",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed product description",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp",
+          "maxLength": 100
+        }
+      },
+      "required": ["name", "price", "whatsappNumber"]
+    }
+  },
+  "firestore": {
+    "/videos/{videoId}": {
+      "schema": "tutorialVideo",
+      "description": "Collection of tutorial videos publicly readable and admin editable"
+    },
+    "/folders/{folderId}": {
+      "schema": "categoryFolder",
+      "description": "Collection of tutorial folders publicly readable and admin editable"
+    },
+    "/books/{bookId}": {
+      "schema": "tutorialBook",
+      "description": "Collection of PDF books publicly readable and admin editable"
+    },
+    "/book_folders/{folderId}": {
+      "schema": "bookFolder",
+      "description": "Collection of book folders publicly readable and admin editable"
+    },
+    "/admins/{adminId}": {
+      "schema": "adminUser",
+      "description": "Admin collection for role validation"
+    },
+    "/co_admins/{coAdminId}": {
+      "schema": "coAdminUser",
+      "description": "Co-admin collection configured by the main admin"
+    },
+    "/drafts/{draftId}": {
+      "schema": "draftNote",
+      "description": "Collection of creative Khosra drafts with custom notepad styling"
+    },
+    "/contacts/{contactId}": {
+      "schema": "magicianContact",
+      "description": "Collection of magicians contacts publicly readable and admin editable"
+    },
+    "/gimmicks/{gimmickId}": {
+      "schema": "gimmickProduct",
+      "description": "Collection of magic gimmick products for sale"
+    }
+  }
+}

@@ -1,0 +1,136 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && !id.matches('.*[/\\\\\\s].*');
+    }
+
+    function isValidVideo(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+             data.youtubeId is string && data.youtubeId.size() > 0 && data.youtubeId.size() <= 2000 &&
+             data.folder is string && data.folder.size() > 0 && data.folder.size() <= 100 &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 2000)) &&
+             (!('platform' in data) || (data.platform is string && data.platform.size() <= 50)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150));
+    }
+
+    function isValidFolder(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000));
+    }
+
+    function isValidBook(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 250 &&
+             data.url is string && data.url.size() > 0 && data.url.size() <= 2000 &&
+             data.folder is string && data.folder.size() > 0 && data.folder.size() <= 100 &&
+             (!('author' in data) || (data.author is string && data.author.size() <= 200)) &&
+             (!('coverImage' in data) || (data.coverImage is string && data.coverImage.size() <= 2000)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    function isValidBookFolder(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000));
+    }
+
+    function isValidCoAdmin(data) {
+      return data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
+             data.password is string && data.password.size() > 0 && data.password.size() <= 100;
+    }
+
+    function isValidDraft(data) {
+      return data.title is string && data.title.size() <= 250 &&
+             data.content is string && data.content.size() <= 150000 &&
+             (!('backgroundStyle' in data) || (data.backgroundStyle is string && data.backgroundStyle.size() <= 50)) &&
+             (!('images' in data) || data.images is list) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
+    }
+
+    function isValidContact(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+             (!('photo' in data) || (data.photo is string && data.photo.size() <= 1000)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 100)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('facebook' in data) || (data.facebook is string && data.facebook.size() <= 1000)) &&
+             (!('youtube' in data) || (data.youtube is string && data.youtube.size() <= 1000)) &&
+             (!('website' in data) || (data.website is string && data.website.size() <= 1000)) &&
+             (!('otherInfo' in data) || (data.otherInfo is string && data.otherInfo.size() <= 3000)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    function isValidGimmick(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
+             data.price is string && data.price.size() > 0 && data.price.size() <= 100 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() > 0 && data.whatsappNumber.size() <= 100 &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 2000)) &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    // Public videos collection (YouTube, Facebook, Google Drive)
+    match /videos/{videoId} {
+      allow read: if true;
+      allow create, update: if isValidId(videoId) && isValidVideo(request.resource.data);
+      allow delete: if isValidId(videoId);
+    }
+
+    // Public folders collection
+    match /folders/{folderId} {
+      allow read: if true;
+      allow create, update: if isValidId(folderId) && isValidFolder(request.resource.data);
+      allow delete: if isValidId(folderId);
+    }
+
+    // Public books collection
+    match /books/{bookId} {
+      allow read: if true;
+      allow create, update: if isValidId(bookId) && isValidBook(request.resource.data);
+      allow delete: if isValidId(bookId);
+    }
+
+    // Public book folders collection
+    match /book_folders/{folderId} {
+      allow read: if true;
+      allow create, update: if isValidId(folderId) && isValidBookFolder(request.resource.data);
+      allow delete: if isValidId(folderId);
+    }
+
+    // Co-admins collection
+    match /co_admins/{coAdminId} {
+      allow read: if true;
+      allow create, update: if isValidId(coAdminId) && isValidCoAdmin(request.resource.data);
+      allow delete: if isValidId(coAdminId);
+    }
+
+    // Khosra Drafts collection
+    match /drafts/{draftId} {
+      allow read: if true;
+      allow create, update: if isValidId(draftId) && isValidDraft(request.resource.data);
+      allow delete: if isValidId(draftId);
+    }
+
+    // Magicians Contacts collection
+    match /contacts/{contactId} {
+      allow read: if true;
+      allow create, update: if isValidId(contactId) && isValidContact(request.resource.data);
+      allow delete: if isValidId(contactId);
+    }
+
+    // Magic Gimmick Products collection (users can list and sell products)
+    match /gimmicks/{gimmickId} {
+      allow read: if true;
+      allow create, update: if isValidId(gimmickId) && isValidGimmick(request.resource.data);
+      allow delete: if isValidId(gimmickId);
+    }
+  }
+}
