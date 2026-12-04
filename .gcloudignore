@@ -1,0 +1,42 @@
+# This file specifies files that are not uploaded to Google Cloud
+# using gcloud commands or Cloud Run source deployments.
+
+# Dependencies (Cloud Build/Run will install automatically)
+node_modules/
+venv/
+.venv/
+__pycache__/
+
+# Version control & internal directories
+.git/
+.github/
+.aistudio/
+.cache/
+
+# Build artifacts & temp directories
+dist/
+build/
+.next/
+coverage/
+
+# Archives & backups
+*.zip
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+*.bak
+*.swp
+*~
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Heavy datasets and ML models
+*.bin
+*.pt
+*.safetensors
+*.onnx
+*.parquet

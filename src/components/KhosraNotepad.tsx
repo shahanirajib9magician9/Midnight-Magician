@@ -11,6 +11,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { formatImageUrl } from '../utils/urlHelper';
 // @ts-ignore
 import html2pdf from 'html2pdf.js';
+import { KhosraBillView, KhosraMoneyReceiptView } from './KhosraBillReceipt';
 
 export interface KhosraImageItem {
   id: string;
@@ -238,10 +239,13 @@ export const KhosraNotepad: React.FC = () => {
   const [dateStr, setDateStr] = useState(activeDraft?.dateStr || '');
 
   // UI states
+  const [activeSubTab, setActiveSubTab] = useState<'notes' | 'bill' | 'receipt'>('notes');
   const [isSavedToastVisible, setIsSavedToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [showDraftsList, setShowDraftsList] = useState(false);
   const [showAddImageModal, setShowAddImageModal] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pasteTextDraft, setPasteTextDraft] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [selectedTextColor, setSelectedTextColor] = useState('#1a1a1a');
 
@@ -337,6 +341,7 @@ export const KhosraNotepad: React.FC = () => {
   // Listen to custom window event to create a new draft from top header action bar
   useEffect(() => {
     const handleNewDraftEvent = () => {
+      setActiveSubTab('notes');
       handleCreateNewDraft();
     };
     window.addEventListener('raj_create_new_draft', handleNewDraftEvent);
@@ -557,44 +562,12 @@ export const KhosraNotepad: React.FC = () => {
     triggerToast('ব্যাকগ্রাউন্ড কালার পরিবর্তন হয়েছে!');
   };
 
-  // ======================== MULTI-PAGE MANAGEMENT (Requirement 2) ========================
-  // When line count exceeds 28 lines in a page, extra content automatically moves to Page 2
+  // ======================== MULTI-PAGE MANAGEMENT ========================
   const handlePageInput = (pageIdx: number) => {
     const el = editorRefs.current[pageIdx];
     if (!el) return;
 
     const currentHtml = el.innerHTML;
-    const lines = countLinesInHtml(currentHtml);
-
-    if (lines > LINES_PER_PAGE) {
-      const split = splitHtmlIntoPages(currentHtml, LINES_PER_PAGE);
-      if (split.length > 1) {
-        setPages((prev) => {
-          const nextPages = [...prev];
-          nextPages[pageIdx] = split[0];
-          const overflow = split.slice(1).join('');
-
-          if (nextPages[pageIdx + 1] !== undefined) {
-            nextPages[pageIdx + 1] = overflow + nextPages[pageIdx + 1];
-          } else {
-            nextPages.push(overflow);
-          }
-
-          // Update editor DOM directly
-          el.innerHTML = split[0];
-          if (editorRefs.current[pageIdx + 1]) {
-            editorRefs.current[pageIdx + 1]!.innerHTML = nextPages[pageIdx + 1];
-          }
-
-          saveCurrentDraft(undefined, undefined, undefined, undefined, nextPages);
-          return nextPages;
-        });
-
-        triggerToast(`২৮ লাইন পূর্ণ হওয়ায় অতিরিক্ত লেখা পৃষ্ঠা ${pageIdx + 2} এ পাঠানো হয়েছে!`);
-        return;
-      }
-    }
-
     setPages((prev) => {
       const nextPages = [...prev];
       nextPages[pageIdx] = currentHtml;
@@ -970,6 +943,62 @@ export const KhosraNotepad: React.FC = () => {
     triggerToast('সব পৃষ্ঠার লেখা সফলভাবে কপি হয়েছে!');
   };
 
+  // Insert text cleanly into active page editor at saved caret position
+  const insertTextAtSavedCursor = (text: string) => {
+    if (!text) return;
+    const activeEditor = editorRefs.current[activePageIndex] || editorRefs.current[0];
+    if (!activeEditor) return;
+
+    activeEditor.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      if (savedRangeRef.current && activeEditor.contains(savedRangeRef.current.commonAncestorContainer)) {
+        sel.addRange(savedRangeRef.current);
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(activeEditor);
+        range.collapse(false);
+        sel.addRange(range);
+      }
+    }
+
+    const inserted = document.execCommand('insertText', false, text);
+    if (!inserted && sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      const textNode = document.createTextNode(text);
+      range.insertNode(textNode);
+      range.setStartAfter(textNode);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    handlePageInput(activePageIndex);
+    triggerToast('লেখা সফলভাবে পেস্ট করা হয়েছে!');
+  };
+
+  const handlePasteFromMenu = async () => {
+    setContextMenuPos(null);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const clipText = await navigator.clipboard.readText();
+        if (clipText && clipText.length > 0) {
+          insertTextAtSavedCursor(clipText);
+          return;
+        }
+        triggerToast('ক্লিপবোর্ডে কোনো লেখা পাওয়া যায়নি।');
+        return;
+      }
+    } catch {
+      // Clipboard read permission may be restricted inside iframe; open clean inline paste modal
+    }
+
+    setPasteTextDraft('');
+    setShowPasteModal(true);
+  };
+
   // PDF Download (prints all pages cleanly)
   const handleDownloadPDF = async () => {
     setSelectedImageId(null);
@@ -1083,6 +1112,64 @@ export const KhosraNotepad: React.FC = () => {
       )}
 
       {/* ============================================================== */}
+      {/* ================ KHOSRA SUB-TABS (NOTE / BILL / RECEIPT) ===== */}
+      {/* ============================================================== */}
+      <div className="bg-[#18182b] border border-white/10 rounded-2xl p-1.5 sm:p-2 shadow-lg flex items-center gap-1.5 sm:gap-2 print:hidden">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('notes')}
+          className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer border ${
+            activeSubTab === 'notes'
+              ? 'bg-gradient-to-r from-amber-500/25 to-orange-500/20 border-amber-400/70 text-amber-200 shadow-md'
+              : 'bg-[#202036]/70 hover:bg-[#282846] border-transparent text-zinc-300'
+          }`}
+        >
+          <img
+            src="/assets/aistudio/Khosra_68959f4b.png"
+            alt="খসড়া নোট"
+            className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 drop-shadow"
+          />
+          <span className="truncate">খসড়া নোট</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('bill')}
+          className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer border ${
+            activeSubTab === 'bill'
+              ? 'bg-gradient-to-r from-emerald-500/25 to-cyan-500/20 border-emerald-400/70 text-emerald-200 shadow-md'
+              : 'bg-[#202036]/70 hover:bg-[#282846] border-transparent text-zinc-300'
+          }`}
+        >
+          <img
+            src="/assets/aistudio/Bill_Logo_831f8727.png"
+            alt="বিল"
+            className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 drop-shadow"
+          />
+          <span className="truncate">বিল</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('receipt')}
+          className={`flex-1 flex items-center justify-center gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer border ${
+            activeSubTab === 'receipt'
+              ? 'bg-gradient-to-r from-fuchsia-500/25 to-pink-500/20 border-pink-400/70 text-pink-200 shadow-md'
+              : 'bg-[#202036]/70 hover:bg-[#282846] border-transparent text-zinc-300'
+          }`}
+        >
+          <img
+            src="/assets/aistudio/Money_Logo_2ba717ea.png"
+            alt="মানি রিসিট"
+            className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 drop-shadow"
+          />
+          <span className="truncate">মানি রিসিট</span>
+        </button>
+      </div>
+
+      {/* Keep existing Khosra Notes workspace mounted so contentEditable & refs remain preserved */}
+      <div className={activeSubTab === 'notes' ? 'space-y-3' : 'hidden'}>
+      {/* ============================================================== */}
       {/* ================== COMPACT TOP BAR & CONTROLS ================ */}
       {/* ============================================================== */}
       <div className="bg-[#18182b] border border-amber-500/30 rounded-2xl p-2 sm:p-3 shadow-xl flex flex-row items-center justify-between gap-2 print:hidden">
@@ -1192,40 +1279,34 @@ export const KhosraNotepad: React.FC = () => {
             <i className="fa-solid fa-file-lines"></i>
             পৃষ্ঠা তালিকা:
           </span>
-          {pages.map((_, pIdx) => {
-            const pageLines = countLinesInHtml(pages[pIdx]);
-            return (
-              <button
-                key={pIdx}
-                type="button"
-                onClick={() => {
-                  setActivePageIndex(pIdx);
-                  const el = document.getElementById(`khosra-a4-sheet-${pIdx}`);
-                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                  activePageIndex === pIdx
-                    ? 'bg-amber-500 text-black shadow-md'
-                    : 'bg-[#202035] text-zinc-300 hover:text-white hover:bg-white/10'
-                }`}
-                title={`পৃষ্ঠা ${pIdx + 1} (${pageLines}/${LINES_PER_PAGE} লাইন)`}
-              >
-                <span>পৃষ্ঠা {pIdx + 1}</span>
-                <span className={`text-[10px] font-mono ${activePageIndex === pIdx ? 'text-black/80' : 'text-zinc-500'}`}>
-                  ({pageLines}/{LINES_PER_PAGE})
+          {pages.map((_, pIdx) => (
+            <button
+              key={pIdx}
+              type="button"
+              onClick={() => {
+                setActivePageIndex(pIdx);
+                const el = document.getElementById(`khosra-a4-sheet-${pIdx}`);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                activePageIndex === pIdx
+                  ? 'bg-amber-500 text-black shadow-md'
+                  : 'bg-[#202035] text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
+              title={`পৃষ্ঠা ${pIdx + 1}`}
+            >
+              <span>পৃষ্ঠা {pIdx + 1}</span>
+              {pages.length > 1 && (
+                <span
+                  onClick={(e) => handleDeletePage(pIdx, e)}
+                  className="ml-1 text-red-400 hover:text-red-700 font-bold cursor-pointer"
+                  title="এই পৃষ্ঠা মুছুন"
+                >
+                  &times;
                 </span>
-                {pages.length > 1 && (
-                  <span
-                    onClick={(e) => handleDeletePage(pIdx, e)}
-                    className="ml-1 text-red-400 hover:text-red-700 font-bold cursor-pointer"
-                    title="এই পৃষ্ঠা মুছুন"
-                  >
-                    &times;
-                  </span>
-                )}
-              </button>
-            );
-          })}
+              )}
+            </button>
+          ))}
         </div>
 
         <button
@@ -1542,8 +1623,8 @@ export const KhosraNotepad: React.FC = () => {
           onClick={(e) => e.stopPropagation()}
           className="fixed z-50 bg-[#161628] border border-amber-500/50 rounded-2xl p-2.5 shadow-2xl text-xs text-white min-w-[240px] animate-fadeIn space-y-2"
           style={{
-            top: Math.min(contextMenuPos.y, window.innerHeight - 380),
-            left: Math.min(contextMenuPos.x, window.innerWidth - 260),
+            top: Math.max(12, Math.min(contextMenuPos.y, window.innerHeight - 430)),
+            left: Math.max(12, Math.min(contextMenuPos.x, window.innerWidth - 260)),
           }}
         >
           <div className="text-[10px] font-bold text-amber-400 pb-1 border-b border-white/10 flex items-center justify-between">
@@ -1791,6 +1872,16 @@ export const KhosraNotepad: React.FC = () => {
 
           <div className="h-px bg-white/10 my-1"></div>
 
+          {/* Paste Text Option inside Context Menu */}
+          <button
+            type="button"
+            onClick={handlePasteFromMenu}
+            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-emerald-500 hover:text-black flex items-center gap-2 cursor-pointer transition-colors font-bold text-emerald-300"
+          >
+            <i className="fa-solid fa-paste text-emerald-400"></i>
+            <span>লেখা পেস্ট করুন</span>
+          </button>
+
           {/* Copy All Text Option inside Context Menu */}
           <button
             type="button"
@@ -1917,6 +2008,69 @@ export const KhosraNotepad: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* ============================================================== */}
+      {/* ============== PASTE TEXT FALLBACK MODAL ===================== */}
+      {/* ============================================================== */}
+      {showPasteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn"
+          onClick={() => setShowPasteModal(false)}
+        >
+          <div
+            className="bg-[#1b1b2d] border border-emerald-500/40 rounded-3xl p-5 max-w-md w-full shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <i className="fa-solid fa-paste text-emerald-400"></i>
+                <span>এখানে লেখা পেস্ট করুন</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPasteModal(false)}
+                className="text-zinc-400 hover:text-white text-lg cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+            <textarea
+              autoFocus
+              rows={5}
+              value={pasteTextDraft}
+              onChange={(e) => setPasteTextDraft(e.target.value)}
+              placeholder="আপনার কপি করা লেখাটি এখানে পেস্ট করুন (Ctrl+V / চেপে ধরে Paste)..."
+              className="w-full bg-[#121222] border border-white/15 rounded-xl p-3 text-xs text-white focus:border-emerald-400 outline-none resize-y"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteModal(false)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-zinc-300 hover:bg-white/5 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={!pasteTextDraft}
+                onClick={() => {
+                  const textToInsert = pasteTextDraft;
+                  setShowPasteModal(false);
+                  setPasteTextDraft('');
+                  setTimeout(() => insertTextAtSavedCursor(textToInsert), 20);
+                }}
+                className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black px-4 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-md"
+              >
+                পেস্ট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {activeSubTab === 'bill' && <KhosraBillView onNotify={triggerToast} />}
+      {activeSubTab === 'receipt' && <KhosraMoneyReceiptView />}
     </div>
   );
 };

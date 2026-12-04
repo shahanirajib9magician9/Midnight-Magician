@@ -133,11 +133,6 @@
   transition: transform 0.2s ease, filter 0.2s ease;
 }
 
-.tab-icon-img--large {
-  width: 58px;
-  height: 58px;
-}
-
 .main-tab-btn:hover .tab-icon-img {
   transform: scale(1.08);
 }
@@ -153,17 +148,13 @@
     padding: 3px;
   }
   .main-tab-btn {
-    padding: 5px 2px;
+    padding: 6px 3px;
     font-size: 10.5px;
     gap: 3.5px;
   }
   .tab-icon-img {
     width: 40px;
     height: 40px;
-  }
-  .tab-icon-img--large {
-    width: 48px;
-    height: 48px;
   }
 }
 
@@ -621,7 +612,8 @@
   }
 
   /* Make the A4 sheet take the exact print page */
-  #khosra-a4-sheet {
+  #khosra-a4-sheet,
+  #khosra-bill-preview-sheet {
     box-shadow: none !important;
     border: none !important;
     max-width: 100% !important;
