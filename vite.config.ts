@@ -57,6 +57,30 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname || '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('react-dom') || id.includes('node_modules/react/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('firebase') || id.includes('@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('html2canvas')) {
+              return 'vendor-html2canvas';
+            }
+            if (id.includes('core-js')) {
+              return 'vendor-polyfills';
+            }
+          },
+        },
+      },
+    },
     server: {
       host: '0.0.0.0',
       port: process.env.PORT ? parseInt(process.env.PORT, 10) : 3000,

@@ -9,9 +9,13 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { formatImageUrl } from '../utils/urlHelper';
-// @ts-ignore
-import html2pdf from 'html2pdf.js';
-import { KhosraBillView, KhosraMoneyReceiptView } from './KhosraBillReceipt';
+
+const KhosraBillView = React.lazy(() =>
+  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraBillView }))
+);
+const KhosraMoneyReceiptView = React.lazy(() =>
+  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraMoneyReceiptView }))
+);
 
 export interface KhosraImageItem {
   id: string;
@@ -1011,14 +1015,12 @@ export const KhosraNotepad: React.FC = () => {
         window.print();
         return;
       }
-      const opt = {
-        margin: 10,
+      const { saveElementAsA4Pdf } = await import('../utils/pdfExport');
+      await saveElementAsA4Pdf(element, {
         filename: `${(title.trim() || 'khosra_note').replace(/[^\w\u0980-\u09FF-]/g, '_')}.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, letterRendering: true, logging: false },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      };
-      await (html2pdf() as any).set(opt).from(element).save();
+        marginMm: 10,
+        scale: 2,
+      });
       triggerToast('PDF ডাউনলোড সম্পন্ন হয়েছে!');
     } catch (err) {
       console.warn('html2pdf fallback to window.print', err);
@@ -2069,8 +2071,16 @@ export const KhosraNotepad: React.FC = () => {
       )}
       </div>
 
-      {activeSubTab === 'bill' && <KhosraBillView onNotify={triggerToast} />}
-      {activeSubTab === 'receipt' && <KhosraMoneyReceiptView />}
+      {(activeSubTab === 'bill' || activeSubTab === 'receipt') && (
+        <React.Suspense
+          fallback={
+            <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
+          }
+        >
+          {activeSubTab === 'bill' && <KhosraBillView onNotify={triggerToast} />}
+          {activeSubTab === 'receipt' && <KhosraMoneyReceiptView />}
+        </React.Suspense>
+      )}
     </div>
   );
 };

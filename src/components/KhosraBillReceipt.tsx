@@ -1,7 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-// @ts-ignore
-import html2pdf from 'html2pdf.js';
-import { jsPDF } from 'jspdf';
 import {
   formatImageUrl,
   getImageFallbackUrl,
@@ -601,47 +598,8 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
   const captureBillCanvas = async (scale = 3): Promise<HTMLCanvasElement> => {
     const el = previewSheetRef.current;
     if (!el) throw new Error('প্রিভিউ পাওয়া যায়নি');
-
-    if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
-      try {
-        await (document as any).fonts.ready;
-      } catch {
-        // ignore font wait failure
-      }
-    }
-
-    const opt = {
-      margin: 0,
-      image: { type: 'png', quality: 1 },
-      html2canvas: {
-        scale,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: '#ffffff',
-        logging: false,
-        scrollX: 0,
-        scrollY: 0,
-        width: el.offsetWidth,
-        height: el.offsetHeight,
-        windowWidth: el.scrollWidth + 40,
-        onclone: (clonedDoc: Document) => {
-          const styleEl = clonedDoc.createElement('style');
-          styleEl.textContent = `
-            img[width="1"][height="1"] {
-              display: inline !important;
-              vertical-align: baseline !important;
-            }
-          `;
-          clonedDoc.head.appendChild(styleEl);
-        },
-      },
-    };
-    const canvas: HTMLCanvasElement = await (html2pdf() as any)
-      .set(opt)
-      .from(el)
-      .toCanvas()
-      .get('canvas');
-    return canvas;
+    const { captureElementCanvas } = await import('../utils/pdfExport');
+    return await captureElementCanvas(el, { scale });
   };
 
   const handleDownloadBillImage = async () => {
@@ -675,7 +633,10 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
         : 'A4 ল্যান্ডস্কেপ (পাশাপাশি ২টি) PDF তৈরি হচ্ছে, অপেক্ষা করুন...'
     );
     try {
-      const canvas = await captureBillCanvas(2.6);
+      const [{ jsPDF }, canvas] = await Promise.all([
+        import('jspdf'),
+        captureBillCanvas(2.6),
+      ]);
       const imgData = canvas.toDataURL('image/png', 1.0);
       const ratio = canvas.width / canvas.height;
 

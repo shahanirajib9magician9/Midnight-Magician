@@ -37,12 +37,15 @@ import {
   getVideoEmbedData,
   extractUrlFromInput,
 } from '../utils/urlHelper';
-import { KhosraNotepad } from './KhosraNotepad';
 import { SafeImage } from './SafeImage';
-import { GimmickPage } from './GimmickPage';
-// @ts-ignore
-import html2pdf from 'html2pdf.js';
 import './RSPlayer.css';
+
+const KhosraNotepad = React.lazy(() =>
+  import('./KhosraNotepad').then((m) => ({ default: m.KhosraNotepad }))
+);
+const GimmickPage = React.lazy(() =>
+  import('./GimmickPage').then((m) => ({ default: m.GimmickPage }))
+);
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -1044,14 +1047,12 @@ export const RajTutorial: React.FC = () => {
       `;
 
       document.body.appendChild(container);
-      const opt = {
-        margin: 10,
+      const { saveElementAsA4Pdf } = await import('../utils/pdfExport');
+      await saveElementAsA4Pdf(container, {
         filename: `bangladesh_magicians_contacts_${Date.now()}.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      };
-      await (html2pdf() as any).set(opt).from(container).save();
+        marginMm: 10,
+        scale: 2,
+      });
       document.body.removeChild(container);
       showToast('কন্টাক্ট লিস্ট সফলভাবে PDF হিসেবে ডাউনলোড হয়েছে!');
     } catch {
@@ -3319,7 +3320,13 @@ export const RajTutorial: React.FC = () => {
         {/* ==================== TAB 3: KHOSRA / DRAFT NOTEPAD ==================== */}
         {activeTab === 'drafts' && (
           <div className="pt-1">
-            <KhosraNotepad />
+            <React.Suspense
+              fallback={
+                <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
+              }
+            >
+              <KhosraNotepad />
+            </React.Suspense>
           </div>
         )}
 
@@ -3659,18 +3666,24 @@ export const RajTutorial: React.FC = () => {
         {/* ==================== TAB 5: GIMMICK MARKETPLACE ==================== */}
         {activeTab === 'gimmick' && (
           <div className="bg-[#141424] border border-[#00d2ff]/30 rounded-2xl p-3 sm:p-4 my-3">
-            <GimmickPage
-              hasAdminPrivilege={hasAdminPrivilege}
-              isMainAdmin={isMainAdmin}
-              showToast={showToast}
-              workspaceToken={workspaceToken}
-              workspaceUserEmail={workspaceUserEmail}
-              isConnectingWorkspace={isConnectingWorkspace}
-              ensureWorkspaceToken={ensureWorkspaceToken}
-              onWorkspaceTokenInvalidated={resetWorkspaceToken}
-              getCachedToken={getWorkspaceAccessToken}
-              openAddSignal={gimmickAddSignal}
-            />
+            <React.Suspense
+              fallback={
+                <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
+              }
+            >
+              <GimmickPage
+                hasAdminPrivilege={hasAdminPrivilege}
+                isMainAdmin={isMainAdmin}
+                showToast={showToast}
+                workspaceToken={workspaceToken}
+                workspaceUserEmail={workspaceUserEmail}
+                isConnectingWorkspace={isConnectingWorkspace}
+                ensureWorkspaceToken={ensureWorkspaceToken}
+                onWorkspaceTokenInvalidated={resetWorkspaceToken}
+                getCachedToken={getWorkspaceAccessToken}
+                openAddSignal={gimmickAddSignal}
+              />
+            </React.Suspense>
           </div>
         )}
 
