@@ -176,7 +176,11 @@ const normalizeAlignment = (a: any): 'in-front' | 'behind' => {
   return 'in-front';
 };
 
-export const KhosraNotepad: React.FC = () => {
+interface KhosraNotepadProps {
+  standaloneMode?: boolean;
+}
+
+export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = false }) => {
   // Check URL query parameters for shared draft
   const getInitialDraftId = (availableDrafts: KhosraDraft[]) => {
     try {
@@ -1116,6 +1120,7 @@ export const KhosraNotepad: React.FC = () => {
       {/* ============================================================== */}
       {/* ================ KHOSRA SUB-TABS (NOTE / BILL / RECEIPT) ===== */}
       {/* ============================================================== */}
+      {!standaloneMode && (
       <div className="bg-[#18182b] border border-white/10 rounded-2xl p-1.5 sm:p-2 shadow-lg flex items-center gap-1.5 sm:gap-2 print:hidden">
         <button
           type="button"
@@ -1168,6 +1173,7 @@ export const KhosraNotepad: React.FC = () => {
           <span className="truncate">মানি রিসিট</span>
         </button>
       </div>
+      )}
 
       {/* Keep existing Khosra Notes workspace mounted so contentEditable & refs remain preserved */}
       <div className={activeSubTab === 'notes' ? 'space-y-3' : 'hidden'}>

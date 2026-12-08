@@ -43,6 +43,12 @@ import './RSPlayer.css';
 const KhosraNotepad = React.lazy(() =>
   import('./KhosraNotepad').then((m) => ({ default: m.KhosraNotepad }))
 );
+const KhosraBillView = React.lazy(() =>
+  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraBillView }))
+);
+const KhosraMoneyReceiptView = React.lazy(() =>
+  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraMoneyReceiptView }))
+);
 const GimmickPage = React.lazy(() =>
   import('./GimmickPage').then((m) => ({ default: m.GimmickPage }))
 );
@@ -241,10 +247,87 @@ const SOCIAL_ITEMS = [
 
 type AuthRole = 'none' | 'main_admin' | 'co_admin';
 type ActiveTab = 'videos' | 'books' | 'drafts' | 'contacts' | 'gimmick';
+type StandaloneApp =
+  | null
+  | 'videos'
+  | 'books'
+  | 'khosra'
+  | 'contacts'
+  | 'gimmick'
+  | 'bill'
+  | 'receipt';
+
+const STANDALONE_APP_META: Record<
+  Exclude<StandaloneApp, null>,
+  { title: string; logo: string; tab: ActiveTab }
+> = {
+  videos: {
+    title: 'Midnight Magician — ভিডিও',
+    logo: '/assets/aistudio/Vedio_Logo_feb912df.png',
+    tab: 'videos',
+  },
+  books: {
+    title: 'Midnight Magician — বই সমগ্র',
+    logo: '/assets/aistudio/Books_05f65e05.png',
+    tab: 'books',
+  },
+  khosra: {
+    title: 'Midnight Magician — খসড়া নোট',
+    logo: '/assets/aistudio/Khosra_68959f4b.png',
+    tab: 'drafts',
+  },
+  contacts: {
+    title: 'Midnight Magician — যোগাযোগ',
+    logo: '/assets/aistudio/Contact_Logo_8b0339b1.png',
+    tab: 'contacts',
+  },
+  gimmick: {
+    title: 'Midnight Magician — Gimmick',
+    logo: '/assets/aistudio/Product_Logo_f3347d25.png',
+    tab: 'gimmick',
+  },
+  bill: {
+    title: 'বিল (Invoice) জেনারেটর',
+    logo: '/assets/aistudio/Bill_Logo_831f8727.png',
+    tab: 'drafts',
+  },
+  receipt: {
+    title: 'মানি রিসিট (Money Receipt)',
+    logo: '/assets/aistudio/Money_Logo_2ba717ea.png',
+    tab: 'drafts',
+  },
+};
+
+const getInitialStandaloneApp = (): StandaloneApp => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const appParam = (params.get('app') || '').toLowerCase();
+    const tabParam = (params.get('tab') || '').toLowerCase();
+    const isStandalone = params.get('standalone') === '1' || Boolean(appParam);
+    if (!isStandalone) return null;
+    const target = appParam || tabParam;
+    if (target === 'videos' || target === 'video') return 'videos';
+    if (target === 'books' || target === 'book') return 'books';
+    if (target === 'khosra' || target === 'drafts' || target === 'notes') return 'khosra';
+    if (target === 'contacts' || target === 'contact') return 'contacts';
+    if (target === 'gimmick') return 'gimmick';
+    if (target === 'bill') return 'bill';
+    if (target === 'receipt' || target === 'money-receipt') return 'receipt';
+  } catch {
+    // ignore
+  }
+  return null;
+};
 
 export const RajTutorial: React.FC = () => {
+  const [standaloneApp] = useState<StandaloneApp>(() => getInitialStandaloneApp());
+
   // Main Tab State (Videos vs Books vs Drafts vs Contacts vs Gimmick)
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const initialStandalone = getInitialStandaloneApp();
+    if (initialStandalone) {
+      return STANDALONE_APP_META[initialStandalone].tab;
+    }
     try {
       const params = new URLSearchParams(window.location.search);
       const t = params.get('tab');
@@ -258,6 +341,12 @@ export const RajTutorial: React.FC = () => {
     return 'videos';
   });
   const [gimmickAddSignal, setGimmickAddSignal] = useState(0);
+
+  useEffect(() => {
+    if (standaloneApp) {
+      document.title = STANDALONE_APP_META[standaloneApp].title;
+    }
+  }, [standaloneApp]);
 
   // Authentication Role State
   const [authRole, setAuthRole] = useState<AuthRole>(() => {
@@ -2316,11 +2405,23 @@ export const RajTutorial: React.FC = () => {
           <div className="flex items-center gap-2 flex-wrap">
             <h2>
               <img
-                src="/assets/aistudio/Headline_Logo_41f367d1.png"
-                alt="Midnight Magician"
+                src={
+                  standaloneApp
+                    ? STANDALONE_APP_META[standaloneApp].logo
+                    : '/assets/aistudio/Headline_Logo_41f367d1.png'
+                }
+                alt={
+                  standaloneApp
+                    ? STANDALONE_APP_META[standaloneApp].title
+                    : 'Midnight Magician'
+                }
                 className="w-14 h-14 sm:w-16 sm:h-16 object-contain flex-shrink-0 drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]"
               />
-              <span>Midnight Magician</span>
+              <span>
+                {standaloneApp
+                  ? STANDALONE_APP_META[standaloneApp].title
+                  : 'Midnight Magician'}
+              </span>
             </h2>
             {isMainAdmin && (
               <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-bold">
@@ -2403,7 +2504,7 @@ export const RajTutorial: React.FC = () => {
               </button>
             )}
 
-            {activeTab === 'drafts' && (
+            {activeTab === 'drafts' && standaloneApp !== 'bill' && standaloneApp !== 'receipt' && (
               <button
                 type="button"
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:brightness-110 text-[#1c1002] border border-amber-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/30 transition-all hover:scale-105 cursor-pointer"
@@ -2566,6 +2667,7 @@ export const RajTutorial: React.FC = () => {
         </div>
 
         {/* ==================== MAIN TAB SWITCHER ==================== */}
+        {!standaloneApp && (
         <div className="main-tab-bar">
           <button
             type="button"
@@ -2633,6 +2735,7 @@ export const RajTutorial: React.FC = () => {
             />
           </button>
         </div>
+        )}
 
         {/* ==================== TAB 1: VIDEOS CONTENT ==================== */}
         {activeTab === 'videos' && (
@@ -3317,7 +3420,7 @@ export const RajTutorial: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== TAB 3: KHOSRA / DRAFT NOTEPAD ==================== */}
+        {/* ==================== TAB 3: KHOSRA / BILL / RECEIPT ==================== */}
         {activeTab === 'drafts' && (
           <div className="pt-1">
             <React.Suspense
@@ -3325,7 +3428,13 @@ export const RajTutorial: React.FC = () => {
                 <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
               }
             >
-              <KhosraNotepad />
+              {standaloneApp === 'bill' ? (
+                <KhosraBillView onNotify={showToast} />
+              ) : standaloneApp === 'receipt' ? (
+                <KhosraMoneyReceiptView />
+              ) : (
+                <KhosraNotepad standaloneMode={standaloneApp === 'khosra'} />
+              )}
             </React.Suspense>
           </div>
         )}
