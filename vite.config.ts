@@ -58,7 +58,7 @@ export default defineConfig(() => {
       },
     },
     build: {
-      chunkSizeWarningLimit: 1000,
+      chunkSizeWarningLimit: 1500,
       rollupOptions: {
         output: {
           manualChunks(id) {
@@ -74,6 +74,9 @@ export default defineConfig(() => {
             }
             if (id.includes('html2canvas')) {
               return 'vendor-html2canvas';
+            }
+            if (id.includes('jspdf')) {
+              return 'vendor-jspdf';
             }
             if (id.includes('core-js')) {
               return 'vendor-polyfills';
