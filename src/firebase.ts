@@ -36,7 +36,8 @@ export const db = (() => {
     return initializeFirestore(
       firestoreApp,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
       },
       targetDbId
     );
@@ -143,8 +144,10 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errMessage = error instanceof Error ? error.message : String(error);
+  const errCode = (error as { code?: string })?.code || '';
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -160,13 +163,21 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path,
   };
+  const isTransientOffline =
+    errCode === 'unavailable' ||
+    errMessage.includes('client is offline') ||
+    errMessage.includes("Backend didn't respond");
+  if (isTransientOffline) {
+    console.warn('Firestore temporary offline/network error:', JSON.stringify(errInfo));
+    return;
+  }
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'folders', 'শাহানী_রাজীব'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('Firestore client is currently offline or slow to respond.');

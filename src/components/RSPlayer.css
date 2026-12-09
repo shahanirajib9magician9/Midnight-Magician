@@ -108,6 +108,7 @@
 
 .main-tab-btn {
   flex: 1 1 0;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -148,13 +149,13 @@
     padding: 3px;
   }
   .main-tab-btn {
-    padding: 6px 3px;
+    padding: 6px 2px;
     font-size: 10.5px;
-    gap: 3.5px;
+    gap: 3px;
   }
   .tab-icon-img {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
   }
 }
 

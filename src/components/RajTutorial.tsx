@@ -246,7 +246,7 @@ const SOCIAL_ITEMS = [
 ];
 
 type AuthRole = 'none' | 'main_admin' | 'co_admin';
-type ActiveTab = 'videos' | 'books' | 'drafts' | 'contacts' | 'gimmick';
+type ActiveTab = 'videos' | 'books' | 'bill' | 'receipt' | 'drafts' | 'contacts' | 'gimmick';
 type StandaloneApp =
   | null
   | 'videos'
@@ -289,12 +289,12 @@ const STANDALONE_APP_META: Record<
   bill: {
     title: 'বিল (Invoice) জেনারেটর',
     logo: '/assets/aistudio/Bill_Logo_831f8727.png',
-    tab: 'drafts',
+    tab: 'bill',
   },
   receipt: {
     title: 'মানি রিসিট (Money Receipt)',
     logo: '/assets/aistudio/Money_Logo_2ba717ea.png',
-    tab: 'drafts',
+    tab: 'receipt',
   },
 };
 
@@ -322,7 +322,7 @@ const getInitialStandaloneApp = (): StandaloneApp => {
 export const RajTutorial: React.FC = () => {
   const [standaloneApp] = useState<StandaloneApp>(() => getInitialStandaloneApp());
 
-  // Main Tab State (Videos vs Books vs Drafts vs Contacts vs Gimmick)
+  // Main Tab State (Videos vs Books vs Bill vs Money Receipt vs Contacts vs Gimmick)
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     const initialStandalone = getInitialStandaloneApp();
     if (initialStandalone) {
@@ -330,7 +330,9 @@ export const RajTutorial: React.FC = () => {
     }
     try {
       const params = new URLSearchParams(window.location.search);
-      const t = params.get('tab');
+      const t = (params.get('tab') || '').toLowerCase();
+      if (t === 'bill') return 'bill';
+      if (t === 'receipt' || t === 'money-receipt') return 'receipt';
       if (t === 'khosra' || t === 'drafts') return 'drafts';
       if (t === 'books') return 'books';
       if (t === 'contacts') return 'contacts';
@@ -1207,9 +1209,15 @@ export const RajTutorial: React.FC = () => {
     }, 3200);
   };
 
-  // Test Firestore Connection on boot & Cleanup Taranath Tantrik, Matchbox video & Shahani Rajib Book Folder
+  // Test Firestore Connection on boot & run one-time admin cleanup if not yet marked done
   useEffect(() => {
     testConnection();
+    if (!isMainAdmin) return;
+    try {
+      if (localStorage.getItem('raj_unwanted_cleanup_v1') === 'done') return;
+    } catch {
+      // ignore
+    }
     const cleanupUnwanted = async () => {
       try {
         await deleteDoc(doc(db, 'folders', 'তারানাথ_তান্ত্রিক'));
@@ -1243,12 +1251,17 @@ export const RajTutorial: React.FC = () => {
             }
           }
         });
+        try {
+          localStorage.setItem('raj_unwanted_cleanup_v1', 'done');
+        } catch {
+          // ignore
+        }
       } catch {
         // ignore
       }
     };
     cleanupUnwanted();
-  }, []);
+  }, [isMainAdmin]);
 
   // Listen to Firestore 'videos' collection in real-time
   useEffect(() => {
@@ -2399,7 +2412,7 @@ export const RajTutorial: React.FC = () => {
         </div>
       )}
 
-      <div className={`player-container ${activeTab === 'drafts' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
+      <div className={`player-container ${activeTab === 'drafts' || activeTab === 'bill' || activeTab === 'receipt' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
         {/* Header */}
         <div className="header">
           <div className="flex items-center gap-2 flex-wrap">
@@ -2697,15 +2710,28 @@ export const RajTutorial: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`main-tab-btn ${activeTab === 'drafts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('drafts')}
-            title="খসড়া"
-            aria-label="খসড়া"
+            className={`main-tab-btn ${activeTab === 'bill' ? 'active' : ''}`}
+            onClick={() => setActiveTab('bill')}
+            title="বিল (Invoice)"
+            aria-label="বিল (Invoice)"
           >
             <img
-              src="/assets/aistudio/Khosra_68959f4b.png"
-              alt="খসড়া"
-              className="tab-icon-img tab-icon-img--large"
+              src="/assets/aistudio/Bill_Logo_831f8727.png"
+              alt="বিল"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'receipt' ? 'active' : ''}`}
+            onClick={() => setActiveTab('receipt')}
+            title="মানি রিসিট"
+            aria-label="মানি রিসিট"
+          >
+            <img
+              src="/assets/aistudio/Money_Logo_2ba717ea.png"
+              alt="মানি রিসিট"
+              className="tab-icon-img"
             />
           </button>
           <button
@@ -3420,17 +3446,17 @@ export const RajTutorial: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== TAB 3: KHOSRA / BILL / RECEIPT ==================== */}
-        {activeTab === 'drafts' && (
+        {/* ==================== TAB 3 & 4: BILL / RECEIPT (AND STANDALONE KHOSRA) ==================== */}
+        {(activeTab === 'bill' || activeTab === 'receipt' || activeTab === 'drafts') && (
           <div className="pt-1">
             <React.Suspense
               fallback={
                 <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
               }
             >
-              {standaloneApp === 'bill' ? (
+              {activeTab === 'bill' ? (
                 <KhosraBillView onNotify={showToast} />
-              ) : standaloneApp === 'receipt' ? (
+              ) : activeTab === 'receipt' ? (
                 <KhosraMoneyReceiptView />
               ) : (
                 <KhosraNotepad standaloneMode={standaloneApp === 'khosra'} />
