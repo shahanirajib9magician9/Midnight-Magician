@@ -451,11 +451,53 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
 
   const [isExportingImage, setIsExportingImage] = useState<boolean>(false);
   const [isExportingPdfMode, setIsExportingPdfMode] = useState<null | 'portrait' | 'landscape'>(null);
+  const [fitScale, setFitScale] = useState<number>(1);
+  const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const [sheetHeight, setSheetHeight] = useState<number>(980);
   const signatureFileRef = useRef<HTMLInputElement>(null);
   const watermarkFileRef = useRef<HTMLInputElement>(null);
   const qrFileRef = useRef<HTMLInputElement>(null);
   const headerLogoFileRef = useRef<HTMLInputElement>(null);
   const previewSheetRef = useRef<HTMLDivElement>(null);
+  const previewViewportRef = useRef<HTMLDivElement>(null);
+  const zoomBoxRef = useRef<HTMLDivElement>(null);
+  const zoomLayerRef = useRef<HTMLDivElement>(null);
+  const pinchStartRef = useRef<{ dist: number; scale: number } | null>(null);
+
+  const effectiveScale = manualZoom !== null ? manualZoom : fitScale;
+
+  // Measure viewport & invoice height so preview auto-fits device width cleanly
+  useEffect(() => {
+    const viewportEl = previewViewportRef.current;
+    const sheetEl = previewSheetRef.current;
+    if (!viewportEl || !sheetEl) return;
+
+    const updateMeasurements = () => {
+      const avail = Math.max(240, viewportEl.clientWidth - 4);
+      const nextFit = Math.min(1, Math.max(0.28, Number((avail / 760).toFixed(4))));
+      setFitScale(nextFit);
+      const h = sheetEl.offsetHeight;
+      if (h > 200) {
+        setSheetHeight(h);
+      }
+    };
+
+    updateMeasurements();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        updateMeasurements();
+      });
+      ro.observe(viewportEl);
+      ro.observe(sheetEl);
+    }
+    window.addEventListener('resize', updateMeasurements);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateMeasurements);
+    };
+  }, []);
 
   // Persist form data in localStorage automatically
   useEffect(() => {
@@ -595,27 +637,102 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
     return 'Bill_Invoice';
   };
 
-  const captureBillCanvas = async (scale = 3): Promise<HTMLCanvasElement> => {
+  const captureBillCanvas = async (scale = 2.2): Promise<HTMLCanvasElement> => {
     const el = previewSheetRef.current;
     if (!el) throw new Error('প্রিভিউ পাওয়া যায়নি');
-    const { captureElementCanvas } = await import('../utils/pdfExport');
-    return await captureElementCanvas(el, { scale });
+    const layerEl = zoomLayerRef.current;
+    const boxEl = zoomBoxRef.current;
+    const prevTransform = layerEl?.style.transform;
+    const prevBoxW = boxEl?.style.width;
+    const prevBoxH = boxEl?.style.height;
+    if (layerEl) layerEl.style.transform = 'none';
+    if (boxEl) {
+      boxEl.style.width = '760px';
+      boxEl.style.height = 'auto';
+    }
+    try {
+      const { captureElementCanvas } = await import('../utils/pdfExport');
+      return await captureElementCanvas(el, { scale });
+    } finally {
+      if (layerEl && prevTransform !== undefined) layerEl.style.transform = prevTransform;
+      if (boxEl) {
+        if (prevBoxW !== undefined) boxEl.style.width = prevBoxW;
+        if (prevBoxH !== undefined) boxEl.style.height = prevBoxH;
+      }
+    }
+  };
+
+  const downscaleCanvas = (src: HTMLCanvasElement, factor: number): HTMLCanvasElement => {
+    if (factor >= 0.99) return src;
+    const out = document.createElement('canvas');
+    out.width = Math.max(400, Math.round(src.width * factor));
+    out.height = Math.max(400, Math.round(src.height * factor));
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, out.width, out.height);
+    }
+    return out;
+  };
+
+  const canvasToJpegBlob = (canvas: HTMLCanvasElement, quality: number): Promise<Blob> => {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('Image blob conversion failed'));
+        },
+        'image/jpeg',
+        quality
+      );
+    });
   };
 
   const handleDownloadBillImage = async () => {
     if (!previewSheetRef.current) return;
     setIsExportingImage(true);
-    onNotify('বিল ইমেজ তৈরি হচ্ছে, অপেক্ষা করুন...');
+    onNotify('বিল ইমেজ (৩০০ KB-এর মধ্যে) তৈরি হচ্ছে, অপেক্ষা করুন...');
     try {
-      const canvas = await captureBillCanvas(3);
-      const dataUrl = canvas.toDataURL('image/png', 1.0);
+      const rawCanvas = await captureBillCanvas(2.2);
+      const MAX_IMAGE_BYTES = 295 * 1024; // Strictly within 300 KB
+      const attempts: Array<{ scaleFactor: number; quality: number }> = [
+        { scaleFactor: 1.0, quality: 0.9 },
+        { scaleFactor: 1.0, quality: 0.8 },
+        { scaleFactor: 1.0, quality: 0.68 },
+        { scaleFactor: 0.86, quality: 0.76 },
+        { scaleFactor: 0.86, quality: 0.64 },
+        { scaleFactor: 0.72, quality: 0.66 },
+        { scaleFactor: 0.6, quality: 0.58 },
+        { scaleFactor: 0.5, quality: 0.52 },
+      ];
+
+      let finalBlob: Blob | null = null;
+      for (const attempt of attempts) {
+        const candidateCanvas = downscaleCanvas(rawCanvas, attempt.scaleFactor);
+        const blob = await canvasToJpegBlob(candidateCanvas, attempt.quality);
+        finalBlob = blob;
+        if (blob.size <= MAX_IMAGE_BYTES) {
+          break;
+        }
+      }
+
+      if (!finalBlob) {
+        throw new Error('ইমেজ তৈরি করা যায়নি');
+      }
+
+      const sizeKb = Math.max(1, Math.round(finalBlob.size / 1024));
+      const url = URL.createObjectURL(finalBlob);
       const link = document.createElement('a');
-      link.download = `${getDownloadFilename()}.png`;
-      link.href = dataUrl;
+      link.download = `${getDownloadFilename()}.jpg`;
+      link.href = url;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      onNotify('বিল ইমেজ ডাউনলোড সম্পন্ন হয়েছে!');
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify(`বিল ইমেজ ডাউনলোড সম্পন্ন (${sizeKb} KB)!`);
     } catch (err) {
       console.error('Bill image export failed:', err);
       onNotify('ইমেজ ডাউনলোডে সমস্যা হয়েছে (দয়া করে ছবির লিংক পাবলিক কিনা যাচাই করুন)।');
@@ -639,22 +756,6 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
       ]);
 
       const MAX_PDF_BYTES = 295 * 1024; // Strictly within 300 KB
-
-      const downscaleCanvas = (src: HTMLCanvasElement, factor: number): HTMLCanvasElement => {
-        if (factor >= 0.99) return src;
-        const out = document.createElement('canvas');
-        out.width = Math.max(400, Math.round(src.width * factor));
-        out.height = Math.max(400, Math.round(src.height * factor));
-        const ctx = out.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, out.width, out.height);
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(src, 0, 0, out.width, out.height);
-        }
-        return out;
-      };
 
       const buildPdfBuffer = (srcCanvas: HTMLCanvasElement, jpegQuality: number): ArrayBuffer => {
         const imgData = srcCanvas.toDataURL('image/jpeg', jpegQuality);
@@ -1977,32 +2078,128 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
       {/* ==================== LIVE BILL PREVIEW ======================= */}
       {/* ============================================================== */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2 px-1 print:hidden">
+        <div className="flex items-center justify-between gap-2 px-1 flex-wrap print:hidden">
           <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
             <i className="fa-solid fa-eye"></i>
             <span>বিল (Invoice) প্রিভিউ:</span>
           </div>
-          <span className="text-[11px] text-zinc-400">
-            নিচের বাটন থেকে ইমেজ বা পিডিএফ ডাউনলোড করুন
-          </span>
+
+          {/* Mobile & Desktop Zoom In / Out + Device Auto-Fit Toolbar */}
+          <div className="flex items-center gap-1.5 bg-[#18182b] border border-white/15 rounded-xl px-2 py-1 shadow-md">
+            <button
+              type="button"
+              onClick={() =>
+                setManualZoom((prev) => {
+                  const base = prev !== null ? prev : fitScale;
+                  return Math.max(0.25, Number((base - 0.1).toFixed(2)));
+                })
+              }
+              className="w-7 h-7 rounded-lg bg-[#22223a] hover:bg-amber-500 hover:text-black text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
+              title="জুম আউট (-)"
+              aria-label="জুম আউট"
+            >
+              <i className="fa-solid fa-magnifying-glass-minus text-xs"></i>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setManualZoom(null)}
+              className="px-2 py-1 rounded-lg bg-[#121222] border border-white/10 text-[11px] font-mono font-bold text-cyan-300 hover:border-cyan-400/60 transition-colors cursor-pointer min-w-[50px] text-center"
+              title="ডিভাইস স্ক্রিন অনুযায়ী ফিট করুন"
+            >
+              {Math.round(effectiveScale * 100)}%
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setManualZoom((prev) => {
+                  const base = prev !== null ? prev : fitScale;
+                  return Math.min(1.8, Number((base + 0.1).toFixed(2)));
+                })
+              }
+              className="w-7 h-7 rounded-lg bg-[#22223a] hover:bg-amber-500 hover:text-black text-zinc-200 flex items-center justify-center transition-colors cursor-pointer"
+              title="জুম ইন (+)"
+              aria-label="জুম ইন"
+            >
+              <i className="fa-solid fa-magnifying-glass-plus text-xs"></i>
+            </button>
+
+            {manualZoom !== null && (
+              <button
+                type="button"
+                onClick={() => setManualZoom(null)}
+                className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-black border border-emerald-500/40 text-[10px] font-bold transition-colors cursor-pointer"
+                title="ডিভাইস স্ক্রিনে ফিট করুন"
+              >
+                অটো ফিট
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="w-full overflow-x-auto pb-2 flex justify-start sm:justify-center">
-          {/* Outer 4px bleed wrapper ensures PNG and PDF capture the full thick 4-sided border identically */}
+        <div
+          ref={previewViewportRef}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              pinchStartRef.current = {
+                dist: Math.hypot(dx, dy),
+                scale: effectiveScale,
+              };
+            }
+          }}
+          onTouchMove={(e) => {
+            if (e.touches.length === 2 && pinchStartRef.current) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.hypot(dx, dy);
+              if (pinchStartRef.current.dist > 10) {
+                const ratio = dist / pinchStartRef.current.dist;
+                const next = Math.min(1.8, Math.max(0.25, Number((pinchStartRef.current.scale * ratio).toFixed(2))));
+                setManualZoom(next);
+              }
+            }
+          }}
+          onTouchEnd={() => {
+            pinchStartRef.current = null;
+          }}
+          className="w-full overflow-x-auto pb-2 flex justify-start touch-pan-x touch-pan-y"
+        >
           <div
-            ref={previewSheetRef}
-            id="khosra-bill-preview-sheet"
+            ref={zoomBoxRef}
             style={{
-              width: '760px',
-              minWidth: '760px',
-              backgroundColor: '#ffffff',
-              padding: '4px',
-              boxSizing: 'border-box',
-              fontFamily: "'Aikya', 'Hind Siliguri', sans-serif",
-              boxShadow: '0 22px 55px rgba(0, 0, 0, 0.38)',
-              borderRadius: '10px',
+              width: `${Math.round(760 * effectiveScale)}px`,
+              height: `${Math.round(sheetHeight * effectiveScale)}px`,
+              flexShrink: 0,
+              position: 'relative',
+              margin: '0 auto',
             }}
           >
+            <div
+              ref={zoomLayerRef}
+              style={{
+                width: '760px',
+                transform: `scale(${effectiveScale})`,
+                transformOrigin: 'top left',
+              }}
+            >
+              {/* Outer 4px bleed wrapper ensures Image and PDF capture the full thick 4-sided border identically */}
+              <div
+                ref={previewSheetRef}
+                id="khosra-bill-preview-sheet"
+                style={{
+                  width: '760px',
+                  minWidth: '760px',
+                  backgroundColor: '#ffffff',
+                  padding: '4px',
+                  boxSizing: 'border-box',
+                  fontFamily: "'Aikya', 'Hind Siliguri', sans-serif",
+                  boxShadow: '0 22px 55px rgba(0, 0, 0, 0.38)',
+                  borderRadius: '10px',
+                }}
+              >
             <div
               style={{
                 position: 'relative',
@@ -2714,6 +2911,8 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
                 </div>
               </div>
             </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -2728,7 +2927,7 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
             className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 disabled:opacity-60 text-[#041f18] font-extrabold px-4 py-2.5 rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-[1.02] cursor-pointer"
           >
             <i className={`fa-solid ${isExportingImage ? 'fa-spinner fa-spin' : 'fa-image'}`}></i>
-            <span>{isExportingImage ? 'ইমেজ তৈরি হচ্ছে...' : 'ইমেজ ডাউনলোড (PNG)'}</span>
+            <span>{isExportingImage ? 'ইমেজ তৈরি হচ্ছে...' : 'ইমেজ ডাউনলোড (JPG)'}</span>
           </button>
 
           <button

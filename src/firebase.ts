@@ -7,7 +7,13 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
-import { getFirestore, initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  doc,
+  getDocFromServer,
+  type FirestoreSettings,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Firestore database config: keep pointing to the user's active Firestore DB even after Workspace OAuth config updates
@@ -36,9 +42,11 @@ export const db = (() => {
     return initializeFirestore(
       firestoreApp,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 8 },
+        useFetchStreams: false,
         ignoreUndefinedProperties: true,
-      },
+      } as FirestoreSettings,
       targetDbId
     );
   } catch {
@@ -175,7 +183,12 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
+let hasTestedConnection = false;
+
 export async function testConnection() {
+  if (hasTestedConnection) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  hasTestedConnection = true;
   try {
     await getDocFromServer(doc(db, 'folders', 'শাহানী_রাজীব'));
   } catch (error) {
