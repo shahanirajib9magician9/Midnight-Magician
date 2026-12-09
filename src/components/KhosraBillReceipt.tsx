@@ -629,74 +629,138 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
     setIsExportingPdfMode(mode);
     onNotify(
       mode === 'portrait'
-        ? 'A4 পোর্ট্রেট PDF তৈরি হচ্ছে, অপেক্ষা করুন...'
+        ? 'A4 পোর্ট্রেট PDF (৩০০ KB-এর মধ্যে) তৈরি হচ্ছে, অপেক্ষা করুন...'
         : 'A4 ল্যান্ডস্কেপ (পাশাপাশি ২টি) PDF তৈরি হচ্ছে, অপেক্ষা করুন...'
     );
     try {
-      const [{ jsPDF }, canvas] = await Promise.all([
+      const [{ jsPDF }, rawCanvas] = await Promise.all([
         import('jspdf'),
-        captureBillCanvas(2.6),
+        captureBillCanvas(2.0),
       ]);
-      const imgData = canvas.toDataURL('image/png', 1.0);
-      const ratio = canvas.width / canvas.height;
 
-      if (mode === 'portrait') {
-        // A4 Portrait: 210mm x 297mm, single invoice fitted cleanly inside 6mm margins
-        const pageW = 210;
-        const pageH = 297;
-        const margin = 6;
-        const usableW = pageW - margin * 2;
-        const usableH = pageH - margin * 2;
+      const MAX_PDF_BYTES = 295 * 1024; // Strictly within 300 KB
 
-        let drawW = usableW;
-        let drawH = drawW / ratio;
-        if (drawH > usableH) {
-          drawH = usableH;
-          drawW = drawH * ratio;
+      const downscaleCanvas = (src: HTMLCanvasElement, factor: number): HTMLCanvasElement => {
+        if (factor >= 0.99) return src;
+        const out = document.createElement('canvas');
+        out.width = Math.max(400, Math.round(src.width * factor));
+        out.height = Math.max(400, Math.round(src.height * factor));
+        const ctx = out.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, out.width, out.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(src, 0, 0, out.width, out.height);
         }
-        const x = (pageW - drawW) / 2;
-        const y = (pageH - drawH) / 2;
+        return out;
+      };
 
-        const pdf = new jsPDF({
-          orientation: 'portrait',
-          unit: 'mm',
-          format: 'a4',
-          compress: true,
-        });
-        pdf.addImage(imgData, 'PNG', x, y, drawW, drawH, undefined, 'FAST');
-        pdf.save(`${getDownloadFilename()}.pdf`);
-        onNotify('A4 পোর্ট্রেট বিল PDF ডাউনলোড সম্পন্ন হয়েছে!');
-      } else {
-        // A4 Landscape: 297mm x 210mm, 2 identical invoices placed side-by-side
-        const pageW = 297;
-        const pageH = 210;
-        const margin = 6;
-        const centerGap = 8;
-        const slotW = (pageW - margin * 2 - centerGap) / 2;
-        const slotH = pageH - margin * 2;
+      const buildPdfBuffer = (srcCanvas: HTMLCanvasElement, jpegQuality: number): ArrayBuffer => {
+        const imgData = srcCanvas.toDataURL('image/jpeg', jpegQuality);
+        const ratio = srcCanvas.width / srcCanvas.height;
 
-        let drawW = slotW;
-        let drawH = drawW / ratio;
-        if (drawH > slotH) {
-          drawH = slotH;
-          drawW = drawH * ratio;
+        if (mode === 'portrait') {
+          const pageW = 210;
+          const pageH = 297;
+          const margin = 6;
+          const usableW = pageW - margin * 2;
+          const usableH = pageH - margin * 2;
+
+          let drawW = usableW;
+          let drawH = drawW / ratio;
+          if (drawH > usableH) {
+            drawH = usableH;
+            drawW = drawH * ratio;
+          }
+          const x = (pageW - drawW) / 2;
+          const y = (pageH - drawH) / 2;
+
+          const pdf = new jsPDF({
+            orientation: 'portrait',
+            unit: 'mm',
+            format: 'a4',
+            compress: true,
+          });
+          pdf.addImage(imgData, 'JPEG', x, y, drawW, drawH, 'BILL_SHEET', 'MEDIUM');
+          return pdf.output('arraybuffer');
+        } else {
+          const pageW = 297;
+          const pageH = 210;
+          const margin = 6;
+          const centerGap = 8;
+          const slotW = (pageW - margin * 2 - centerGap) / 2;
+          const slotH = pageH - margin * 2;
+
+          let drawW = slotW;
+          let drawH = drawW / ratio;
+          if (drawH > slotH) {
+            drawH = slotH;
+            drawW = drawH * ratio;
+          }
+
+          const x1 = margin + (slotW - drawW) / 2;
+          const x2 = margin + slotW + centerGap + (slotW - drawW) / 2;
+          const y = (pageH - drawH) / 2;
+
+          const pdf = new jsPDF({
+            orientation: 'landscape',
+            unit: 'mm',
+            format: 'a4',
+            compress: true,
+          });
+          // Shared alias 'BILL_SHEET' embeds the image once and reuses it for both copies
+          pdf.addImage(imgData, 'JPEG', x1, y, drawW, drawH, 'BILL_SHEET', 'MEDIUM');
+          pdf.addImage(imgData, 'JPEG', x2, y, drawW, drawH, 'BILL_SHEET', 'MEDIUM');
+          return pdf.output('arraybuffer');
         }
+      };
 
-        const x1 = margin + (slotW - drawW) / 2;
-        const x2 = margin + slotW + centerGap + (slotW - drawW) / 2;
-        const y = (pageH - drawH) / 2;
+      const attempts: Array<{ scaleFactor: number; quality: number }> = [
+        { scaleFactor: 1.0, quality: 0.85 },
+        { scaleFactor: 1.0, quality: 0.74 },
+        { scaleFactor: 1.0, quality: 0.62 },
+        { scaleFactor: 0.82, quality: 0.72 },
+        { scaleFactor: 0.82, quality: 0.6 },
+        { scaleFactor: 0.68, quality: 0.62 },
+        { scaleFactor: 0.56, quality: 0.55 },
+      ];
 
-        const pdf = new jsPDF({
-          orientation: 'landscape',
-          unit: 'mm',
-          format: 'a4',
-          compress: true,
-        });
-        pdf.addImage(imgData, 'PNG', x1, y, drawW, drawH, undefined, 'FAST');
-        pdf.addImage(imgData, 'PNG', x2, y, drawW, drawH, undefined, 'FAST');
-        pdf.save(`${getDownloadFilename()}_A4_Landscape_2in1.pdf`);
-        onNotify('A4 ল্যান্ডস্কেপ (পাশাপাশি ২টি) বিল PDF ডাউনলোড সম্পন্ন হয়েছে!');
+      let finalBuffer: ArrayBuffer | null = null;
+      for (const attempt of attempts) {
+        const candidateCanvas = downscaleCanvas(rawCanvas, attempt.scaleFactor);
+        const buf = buildPdfBuffer(candidateCanvas, attempt.quality);
+        finalBuffer = buf;
+        if (buf.byteLength <= MAX_PDF_BYTES) {
+          break;
+        }
       }
+
+      if (!finalBuffer) {
+        throw new Error('PDF তৈরি করা যায়নি');
+      }
+
+      const sizeKb = Math.max(1, Math.round(finalBuffer.byteLength / 1024));
+      const filename =
+        mode === 'portrait'
+          ? `${getDownloadFilename()}.pdf`
+          : `${getDownloadFilename()}_A4_Landscape_2in1.pdf`;
+
+      const blob = new Blob([finalBuffer], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      onNotify(
+        mode === 'portrait'
+          ? `A4 পোর্ট্রেট বিল PDF ডাউনলোড সম্পন্ন (${sizeKb} KB)!`
+          : `A4 ল্যান্ডস্কেপ (পাশাপাশি ২টি) PDF ডাউনলোড সম্পন্ন (${sizeKb} KB)!`
+      );
     } catch (err) {
       console.warn('Bill PDF export fallback to print:', err);
       window.print();
