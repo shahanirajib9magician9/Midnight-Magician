@@ -596,6 +596,11 @@ export const RajTutorial: React.FC = () => {
   const [isPhonePickerOpen, setIsPhonePickerOpen] = useState<'add' | 'edit' | null>(null);
   const [phonePickerSearch, setPhonePickerSearch] = useState('');
   const vcfInputRef = useRef<HTMLInputElement | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    message: string;
+    confirmLabel?: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
 
   useEffect(() => {
     const unsub = initWorkspaceAuth(
@@ -1050,23 +1055,28 @@ export const RajTutorial: React.FC = () => {
     }
   };
 
-  const handleDeleteContact = async (c: MagicianContact) => {
+  const handleDeleteContact = (c: MagicianContact) => {
     if (!isMainAdmin) {
       showToast('কো-এডমিন কন্টাক্ট ডিলিট করতে পারবেন না। শুধুমাত্র মূল এডমিন ডিলিট করতে পারবেন।');
       return;
     }
-    if (window.confirm(`"${c.name}" কন্টাক্টটি মুছে ফেলতে চান?`)) {
-      try {
-        await deleteDoc(doc(db, 'contacts', c.id));
-        setContacts((prev) => prev.filter((item) => item.id !== c.id));
-        if (activeCardContactId === c.id) {
-          setActiveCardContactId(null);
+    setConfirmDialog({
+      message: `"${c.name}" কন্টাক্টটি মুছে ফেলতে চান?`,
+      confirmLabel: 'মুছে ফেলুন',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'contacts', c.id));
+          setContacts((prev) => prev.filter((item) => item.id !== c.id));
+          if (activeCardContactId === c.id) {
+            setActiveCardContactId(null);
+          }
+          showToast('কন্টাক্ট মুছে ফেলা হয়েছে।');
+        } catch (error) {
+          showToast('কন্টাক্ট মুছে ফেলতে সমস্যা হয়েছে।');
+          handleFirestoreError(error, OperationType.DELETE, `contacts/${c.id}`);
         }
-        showToast('কন্টাক্ট মুছে ফেলা হয়েছে।');
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `contacts/${c.id}`);
-      }
-    }
+      },
+    });
   };
 
   // Close header dropdown menu & contact search dropdown when clicking outside
@@ -1611,17 +1621,21 @@ export const RajTutorial: React.FC = () => {
   };
 
   const handleLogout = () => {
-    if (window.confirm('আপনি কি লগআউট করতে চান?')) {
-      setAuthRole('none');
-      setLoggedInEmail('');
-      try {
-        localStorage.removeItem('raj_tutorial_role');
-        localStorage.removeItem('raj_tutorial_email');
-      } catch {
-        // ignore
-      }
-      showToast('লগআউট সম্পন্ন হয়েছে।');
-    }
+    setConfirmDialog({
+      message: 'আপনি কি লগআউট করতে চান?',
+      confirmLabel: 'লগআউট',
+      onConfirm: () => {
+        setAuthRole('none');
+        setLoggedInEmail('');
+        try {
+          localStorage.removeItem('raj_tutorial_role');
+          localStorage.removeItem('raj_tutorial_email');
+        } catch {
+          // ignore
+        }
+        showToast('লগআউট সম্পন্ন হয়েছে।');
+      },
+    });
   };
 
   // Co-Admin Management
@@ -1664,20 +1678,26 @@ export const RajTutorial: React.FC = () => {
       setCoAdminFormError('');
       showToast(`কো-এডমিন (${email}) সফলভাবে যুক্ত হয়েছে!`);
     } catch (error) {
+      showToast('কো-এডমিন যুক্ত করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.WRITE, 'co_admins');
     }
   };
 
-  const handleDeleteCoAdmin = async (id: string, email: string) => {
+  const handleDeleteCoAdmin = (id: string, email: string) => {
     if (!isMainAdmin) return;
-    if (window.confirm(`আপনি কি "${email}" কো-এডমিনের এক্সেস বাতিল করতে চান?`)) {
-      try {
-        await deleteDoc(doc(db, 'co_admins', id));
-        showToast(`কো-এডমিন (${email}) রিমুভ করা হয়েছে।`);
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `co_admins/${id}`);
-      }
-    }
+    setConfirmDialog({
+      message: `আপনি কি "${email}" কো-এডমিনের এক্সেস বাতিল করতে চান?`,
+      confirmLabel: 'বাতিল করুন',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'co_admins', id));
+          showToast(`কো-এডমিন (${email}) রিমুভ করা হয়েছে।`);
+        } catch (error) {
+          showToast('কো-এডমিন রিমুভ করতে সমস্যা হয়েছে।');
+          handleFirestoreError(error, OperationType.DELETE, `co_admins/${id}`);
+        }
+      },
+    });
   };
 
   // Share Site Link (Main Admin Only)
@@ -1759,6 +1779,7 @@ export const RajTutorial: React.FC = () => {
       setNewFolderDesc('');
       showToast(`"${trimmed}" ক্যাটাগরি তৈরি হয়েছে!`);
     } catch (error) {
+      showToast('ফোল্ডার তৈরি করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.WRITE, 'folders');
     }
   };
@@ -1808,21 +1829,27 @@ export const RajTutorial: React.FC = () => {
       setEditingFolderId(null);
       showToast(`ফোল্ডার তথ্য আপডেট হয়েছে!`);
     } catch (error) {
+      showToast('ফোল্ডার আপডেট করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.UPDATE, `folders/${editingFolderId}`);
     }
   };
 
-  const handleDeleteFolder = async (folderItem: FolderItem) => {
+  const handleDeleteFolder = (folderItem: FolderItem) => {
     if (!hasAdminPrivilege) return;
-    if (window.confirm(`"${folderItem.name}" ফোল্ডারটি মুছে ফেলতে চান?`)) {
-      try {
-        await deleteDoc(doc(db, 'folders', folderItem.id));
-        setFolders((prev) => prev.filter((f) => f.id !== folderItem.id));
-        showToast(`"${folderItem.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `folders/${folderItem.id}`);
-      }
-    }
+    setConfirmDialog({
+      message: `"${folderItem.name}" ফোল্ডারটি মুছে ফেলতে চান?`,
+      confirmLabel: 'মুছে ফেলুন',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'folders', folderItem.id));
+          setFolders((prev) => prev.filter((f) => f.id !== folderItem.id));
+          showToast(`"${folderItem.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
+        } catch (error) {
+          showToast('ফোল্ডার মুছে ফেলতে সমস্যা হয়েছে।');
+          handleFirestoreError(error, OperationType.DELETE, `folders/${folderItem.id}`);
+        }
+      },
+    });
   };
 
   const handleSubmitNewTracks = async () => {
@@ -2080,6 +2107,7 @@ export const RajTutorial: React.FC = () => {
       setIsAddBookModalOpen(false);
       showToast(`"${name}" বইটি সফলভাবে যুক্ত হয়েছে!`);
     } catch (error) {
+      showToast('বই সংরক্ষণ করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.WRITE, 'books');
     }
   };
@@ -2135,24 +2163,30 @@ export const RajTutorial: React.FC = () => {
       setIsEditBookModalOpen(false);
       showToast('বইয়ের তথ্য সফলভাবে আপডেট হয়েছে!');
     } catch (error) {
+      showToast('বই আপডেট করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.UPDATE, `books/${editBookId}`);
     }
   };
 
-  const handleDeleteBook = async (book: TutorialBook) => {
+  const handleDeleteBook = (book: TutorialBook) => {
     if (!hasAdminPrivilege) return;
-    if (window.confirm(`"${book.name}" বইটি মুছে ফেলতে চান?`)) {
-      try {
-        await deleteDoc(doc(db, 'books', book.id));
-        setBooks((prev) => prev.filter((b) => b.id !== book.id));
-        if (currentBookIndex >= books.length - 1) {
-          setCurrentBookIndex(0);
+    setConfirmDialog({
+      message: `"${book.name}" বইটি মুছে ফেলতে চান?`,
+      confirmLabel: 'মুছে ফেলুন',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'books', book.id));
+          setBooks((prev) => prev.filter((b) => b.id !== book.id));
+          if (currentBookIndex >= books.length - 1) {
+            setCurrentBookIndex(0);
+          }
+          showToast('বইটি মুছে ফেলা হয়েছে।');
+        } catch (error) {
+          showToast('বই মুছে ফেলতে সমস্যা হয়েছে।');
+          handleFirestoreError(error, OperationType.DELETE, `books/${book.id}`);
         }
-        showToast('বইটি মুছে ফেলা হয়েছে।');
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `books/${book.id}`);
-      }
-    }
+      },
+    });
   };
 
   // Book Folder Handlers
@@ -2174,6 +2208,7 @@ export const RajTutorial: React.FC = () => {
       setNewBookFolderDesc('');
       showToast(`বই ফোল্ডার "${trimmed}" তৈরি হয়েছে!`);
     } catch (error) {
+      showToast('বই ফোল্ডার তৈরি করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.WRITE, 'book_folders');
     }
   };
@@ -2230,24 +2265,30 @@ export const RajTutorial: React.FC = () => {
       setEditingBookFolderOldName('');
       showToast(`বই ফোল্ডার তথ্য আপডেট হয়েছে!`);
     } catch (error) {
+      showToast('বই ফোল্ডার আপডেট করতে সমস্যা হয়েছে।');
       handleFirestoreError(error, OperationType.UPDATE, `book_folders/${editingBookFolderId}`);
     }
   };
 
-  const handleDeleteBookFolder = async (bf: FolderItem) => {
+  const handleDeleteBookFolder = (bf: FolderItem) => {
     if (!hasAdminPrivilege) return;
-    if (window.confirm(`"${bf.name}" বই ফোল্ডারটি মুছে ফেলতে চান?`)) {
-      try {
-        await deleteDoc(doc(db, 'book_folders', bf.id));
-        setBookFolders((prev) => prev.filter((item) => item.id !== bf.id));
-        if (currentBookFilter === bf.name) {
-          setCurrentBookFilter('all');
+    setConfirmDialog({
+      message: `"${bf.name}" বই ফোল্ডারটি মুছে ফেলতে চান?`,
+      confirmLabel: 'মুছে ফেলুন',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'book_folders', bf.id));
+          setBookFolders((prev) => prev.filter((item) => item.id !== bf.id));
+          if (currentBookFilter === bf.name) {
+            setCurrentBookFilter('all');
+          }
+          showToast(`"${bf.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
+        } catch (error) {
+          showToast('বই ফোল্ডার মুছে ফেলতে সমস্যা হয়েছে।');
+          handleFirestoreError(error, OperationType.DELETE, `book_folders/${bf.id}`);
         }
-        showToast(`"${bf.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `book_folders/${bf.id}`);
-      }
-    }
+      },
+    });
   };
 
   // Filtered tracks for Video tab
@@ -5620,6 +5661,50 @@ export const RajTutorial: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CONFIRM DIALOG MODAL ==================== */}
+      {confirmDialog && (
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 10050 }}
+          onClick={() => setConfirmDialog(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: '360px', borderColor: 'rgba(239, 68, 68, 0.45)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-center space-y-4 py-1">
+              <div className="text-3xl text-amber-400">
+                <i className="fa-solid fa-circle-question"></i>
+              </div>
+              <p className="text-sm font-semibold text-white leading-relaxed">
+                {confirmDialog.message}
+              </p>
+              <div className="flex items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  className="btn-cancel"
+                  onClick={() => setConfirmDialog(null)}
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-500 text-white cursor-pointer transition-colors"
+                  onClick={() => {
+                    const action = confirmDialog.onConfirm;
+                    setConfirmDialog(null);
+                    void action();
+                  }}
+                >
+                  {confirmDialog.confirmLabel || 'নিশ্চিত করুন'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

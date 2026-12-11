@@ -256,6 +256,10 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
   const [pasteTextDraft, setPasteTextDraft] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [selectedTextColor, setSelectedTextColor] = useState('#1a1a1a');
+  const [confirmAction, setConfirmAction] = useState<{
+    message: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
 
   // Font size state
   const [fontSizeInput, setFontSizeInput] = useState<number>(100);
@@ -540,27 +544,30 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
   };
 
   // Delete draft
-  const handleDeleteDraft = async (idToDelete: string, e: React.MouseEvent) => {
+  const handleDeleteDraft = (idToDelete: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (drafts.length <= 1) {
       triggerToast('কমপক্ষে একটি খসড়া সংরক্ষণ থাকতে হবে!');
       return;
     }
-    if (!confirm('আপনি কি নিশ্চিত যে এই খসড়াটি মুছে ফেলতে চান?')) return;
+    setConfirmAction({
+      message: 'আপনি কি নিশ্চিত যে এই খসড়াটি মুছে ফেলতে চান?',
+      onConfirm: async () => {
+        const remaining = drafts.filter((d) => d.id !== idToDelete);
+        setDrafts(remaining);
+        try {
+          localStorage.setItem('raj_khosra_drafts_v6', JSON.stringify(remaining));
+          await deleteDoc(doc(db, 'drafts', idToDelete));
+        } catch {
+          // ignore
+        }
 
-    const remaining = drafts.filter((d) => d.id !== idToDelete);
-    setDrafts(remaining);
-    try {
-      localStorage.setItem('raj_khosra_drafts_v6', JSON.stringify(remaining));
-      await deleteDoc(doc(db, 'drafts', idToDelete));
-    } catch {
-      // ignore
-    }
-
-    if (activeDraftId === idToDelete) {
-      setActiveDraftId(remaining[0].id);
-    }
-    triggerToast('খসড়া মুছে ফেলা হয়েছে!');
+        if (activeDraftId === idToDelete && remaining[0]) {
+          setActiveDraftId(remaining[0].id);
+        }
+        triggerToast('খসড়া মুছে ফেলা হয়েছে!');
+      },
+    });
   };
 
   // Background color change
@@ -599,16 +606,19 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
   const handleDeletePage = (pageIdx: number, e: React.MouseEvent) => {
     e.stopPropagation();
     if (pages.length <= 1) return;
-    if (!confirm(`পৃষ্ঠা ${pageIdx + 1} মুছে ফেলতে চান?`)) return;
-
-    setPages((prev) => {
-      const nextPages = prev.filter((_, idx) => idx !== pageIdx);
-      const newActive = Math.min(activePageIndex, nextPages.length - 1);
-      setActivePageIndex(newActive);
-      saveCurrentDraft(undefined, undefined, undefined, undefined, nextPages);
-      return nextPages;
+    setConfirmAction({
+      message: `পৃষ্ঠা ${pageIdx + 1} মুছে ফেলতে চান?`,
+      onConfirm: () => {
+        setPages((prev) => {
+          const nextPages = prev.filter((_, idx) => idx !== pageIdx);
+          const newActive = Math.min(activePageIndex, nextPages.length - 1);
+          setActivePageIndex(newActive);
+          saveCurrentDraft(undefined, undefined, undefined, undefined, nextPages);
+          return nextPages;
+        });
+        triggerToast(`পৃষ্ঠা ${pageIdx + 1} মুছে ফেলা হয়েছে!`);
+      },
     });
-    triggerToast(`পৃষ্ঠা ${pageIdx + 1} মুছে ফেলা হয়েছে!`);
   };
 
   // Formatting commands
@@ -2070,6 +2080,46 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
                 className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black px-4 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-md"
               >
                 পেস্ট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Dialog Modal */}
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={() => setConfirmAction(null)}
+        >
+          <div
+            className="bg-[#1b1b2d] border border-red-500/40 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-2xl text-amber-400">
+              <i className="fa-solid fa-circle-question"></i>
+            </div>
+            <p className="text-xs sm:text-sm text-white font-semibold leading-relaxed">
+              {confirmAction.message}
+            </p>
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-300 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = confirmAction.onConfirm;
+                  setConfirmAction(null);
+                  void fn();
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-red-600 hover:bg-red-500 cursor-pointer"
+              >
+                নিশ্চিত করুন
               </button>
             </div>
           </div>

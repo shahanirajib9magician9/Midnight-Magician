@@ -186,18 +186,13 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     lowerMsg.includes('failed to fetch') ||
     lowerMsg.includes('network');
 
-  if (isTransientNetworkError) {
-    console.warn('Firestore temporary offline/network error:', JSON.stringify(errInfo));
-    return;
+  if (isTransientNetworkError || operationType === OperationType.GET || operationType === OperationType.LIST) {
+    console.warn('Firestore notice:', JSON.stringify(errInfo));
+    return errInfo;
   }
 
-  if (operationType === OperationType.GET || operationType === OperationType.LIST) {
-    console.warn('Firestore read warning:', JSON.stringify(errInfo));
-    return;
-  }
-
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  return errInfo;
 }
 
 let hasTestedConnection = false;
