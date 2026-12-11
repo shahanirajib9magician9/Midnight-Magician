@@ -543,7 +543,7 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
   const handleDeleteDraft = async (idToDelete: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (drafts.length <= 1) {
-      alert('কমপক্ষে একটি খসড়া সংরক্ষণ থাকতে হবে!');
+      triggerToast('কমপক্ষে একটি খসড়া সংরক্ষণ থাকতে হবে!');
       return;
     }
     if (!confirm('আপনি কি নিশ্চিত যে এই খসড়াটি মুছে ফেলতে চান?')) return;
@@ -708,7 +708,7 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
     if (!file) return;
 
     if (file.size > 8 * 1024 * 1024) {
-      alert('ছবির আকার ৮ মেগাবাইটের কম হতে হবে!');
+      triggerToast('ছবির আকার ৮ মেগাবাইটের কম হতে হবে!');
       return;
     }
 

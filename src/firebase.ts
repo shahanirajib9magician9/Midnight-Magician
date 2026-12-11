@@ -171,14 +171,31 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     operationType,
     path,
   };
-  const isTransientOffline =
+  const lowerMsg = errMessage.toLowerCase();
+  const isTransientNetworkError =
     errCode === 'unavailable' ||
-    errMessage.includes('client is offline') ||
-    errMessage.includes("Backend didn't respond");
-  if (isTransientOffline) {
+    errCode === 'deadline-exceeded' ||
+    errCode === 'aborted' ||
+    errCode === 'cancelled' ||
+    errCode === 'resource-exhausted' ||
+    errCode === 'internal' ||
+    errCode === 'unknown' ||
+    lowerMsg.includes('offline') ||
+    lowerMsg.includes("backend didn't respond") ||
+    lowerMsg.includes('could not reach cloud firestore') ||
+    lowerMsg.includes('failed to fetch') ||
+    lowerMsg.includes('network');
+
+  if (isTransientNetworkError) {
     console.warn('Firestore temporary offline/network error:', JSON.stringify(errInfo));
     return;
   }
+
+  if (operationType === OperationType.GET || operationType === OperationType.LIST) {
+    console.warn('Firestore read warning:', JSON.stringify(errInfo));
+    return;
+  }
+
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
@@ -192,7 +209,8 @@ export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'folders', 'শাহানী_রাজীব'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('offline') || msg.includes("backend didn't respond") || msg.includes('unavailable')) {
       console.warn('Firestore client is currently offline or slow to respond.');
     }
   }

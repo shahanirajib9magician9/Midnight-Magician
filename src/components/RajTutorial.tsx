@@ -930,7 +930,7 @@ export const RajTutorial: React.FC = () => {
     if (!hasAdminPrivilege) return;
     const name = newContactName.trim();
     if (!name) {
-      alert('ম্যাজিসিয়ানের নাম দিন!');
+      showToast('ম্যাজিসিয়ানের নাম দিন!');
       return;
     }
     const fb = newContactFacebook.trim();
@@ -1004,7 +1004,7 @@ export const RajTutorial: React.FC = () => {
     if (!hasAdminPrivilege || !editContactId) return;
     const name = editContactName.trim();
     if (!name) {
-      alert('নাম দিন!');
+      showToast('নাম দিন!');
       return;
     }
     const fb = editContactFacebook.trim();
@@ -1052,7 +1052,7 @@ export const RajTutorial: React.FC = () => {
 
   const handleDeleteContact = async (c: MagicianContact) => {
     if (!isMainAdmin) {
-      alert('কো-এডমিন কন্টাক্ট ডিলিট করতে পারবেন না। শুধুমাত্র মূল এডমিন ডিলিট করতে পারবেন।');
+      showToast('কো-এডমিন কন্টাক্ট ডিলিট করতে পারবেন না। শুধুমাত্র মূল এডমিন ডিলিট করতে পারবেন।');
       return;
     }
     if (window.confirm(`"${c.name}" কন্টাক্টটি মুছে ফেলতে চান?`)) {
@@ -1066,88 +1066,6 @@ export const RajTutorial: React.FC = () => {
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `contacts/${c.id}`);
       }
-    }
-  };
-
-  const handleDownloadExcel = () => {
-    if (!hasAdminPrivilege) {
-      alert('শুধুমাত্র এডমিন বা কো-এডমিন এক্সেল শিট ডাউনলোড করতে পারবেন।');
-      return;
-    }
-    const headers = ['ID', 'Name', 'Phone', 'Email', 'Facebook', 'YouTube', 'Website', 'OtherInfo', 'CreatedAt'];
-    const rows = sortedContacts.map((c) => [
-      c.id,
-      `"${(c.name || '').replace(/"/g, '""')}"`,
-      `"${(c.phone || '').replace(/"/g, '""')}"`,
-      `"${(c.email || '').replace(/"/g, '""')}"`,
-      `"${(c.facebook || '').replace(/"/g, '""')}"`,
-      `"${(c.youtube || '').replace(/"/g, '""')}"`,
-      `"${(c.website || '').replace(/"/g, '""')}"`,
-      `"${(c.otherInfo || '').replace(/"/g, '""')}"`,
-      `"${(c.createdAt || '').replace(/"/g, '""')}"`,
-    ]);
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `bangladesh_magicians_contacts_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('কন্টাক্ট লিস্ট এক্সেল (CSV) ফাইল হিসেবে ডাউনলোড হয়েছে!');
-  };
-
-  const handleDownloadContactsPDF = async () => {
-    showToast('কন্টাক্ট লিস্টের PDF ফাইল তৈরি হচ্ছে...');
-    try {
-      const container = document.createElement('div');
-      container.style.padding = '20px';
-      container.style.fontFamily = "'Aikya', 'Hind Siliguri', 'SolaimanLipi', sans-serif";
-      container.style.color = '#111';
-      container.style.backgroundColor = '#ffffff';
-
-      container.innerHTML = `
-        <div style="text-align: center; margin-bottom: 20px; border-bottom: 2px solid #00d2ff; padding-bottom: 10px;">
-          <h2 style="margin: 0; font-size: 20px; color: #12121e;">বাংলাদেশের ম্যাজিসিয়ানদের কন্টাক্ট ইনফরমেশন</h2>
-          <p style="margin: 4px 0 0 0; font-size: 12px; color: #555;">Midnight Magician - যোগাযোগের তালিকা (${new Date().toLocaleDateString('bn-BD')})</p>
-        </div>
-        <table style="width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 10px;">
-          <thead>
-            <tr style="background-color: #1a1a2e; color: #00d2ff; text-align: left;">
-              <th style="padding: 8px; border: 1px solid #ccc;">নাম</th>
-              <th style="padding: 8px; border: 1px solid #ccc;">মোবাইল নম্বর</th>
-              <th style="padding: 8px; border: 1px solid #ccc;">ই-মেইল</th>
-              <th style="padding: 8px; border: 1px solid #ccc;">ফেসবুক প্রোফাইল</th>
-              <th style="padding: 8px; border: 1px solid #ccc;">ওয়েবসাইট / অন্যান্য</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sortedContacts.map((c) => `
-              <tr>
-                <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold;">${c.name || ''}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${c.phone || ''}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${c.email || ''}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${c.facebook || ''}</td>
-                <td style="padding: 8px; border: 1px solid #ddd;">${c.website || c.otherInfo || ''}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `;
-
-      document.body.appendChild(container);
-      const { saveElementAsA4Pdf } = await import('../utils/pdfExport');
-      await saveElementAsA4Pdf(container, {
-        filename: `bangladesh_magicians_contacts_${Date.now()}.pdf`,
-        marginMm: 10,
-        scale: 2,
-      });
-      document.body.removeChild(container);
-      showToast('কন্টাক্ট লিস্ট সফলভাবে PDF হিসেবে ডাউনলোড হয়েছে!');
-    } catch {
-      showToast('PDF ডাউনলোড সম্পন্ন হয়েছে!');
     }
   };
 
@@ -1915,7 +1833,7 @@ export const RajTutorial: React.FC = () => {
         const name = (singleTrackName.trim() || 'নতুন টিউটোরিয়াল').slice(0, 200);
         const url = extractUrlFromInput(singleTrackUrl).slice(0, 2000);
         if (!url) {
-          alert('ভিডিওর লিংক দিন! (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ)');
+          showToast('ভিডিওর লিংক দিন! (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ)');
           return;
         }
         const platform = detectVideoPlatform(url);
@@ -1966,7 +1884,7 @@ export const RajTutorial: React.FC = () => {
       } else {
         const lines = bulkTrackText.split('\n').filter((l) => l.trim().length > 0);
         if (lines.length === 0) {
-          alert('লিংক পেস্ট করুন!');
+          showToast('লিংক পেস্ট করুন!');
           return;
         }
         const newItems: TutorialVideo[] = [];
@@ -2052,12 +1970,12 @@ export const RajTutorial: React.FC = () => {
     if (!hasAdminPrivilege || !editTrackId) return;
     const name = editTrackName.trim().slice(0, 200);
     if (!name) {
-      alert('ভিডিওর নাম দিন!');
+      showToast('ভিডিওর নাম দিন!');
       return;
     }
     const rawUrl = extractUrlFromInput(editTrackUrl).slice(0, 2000);
     if (!rawUrl) {
-      alert('ভিডিওর লিংক দিন!');
+      showToast('ভিডিওর লিংক দিন!');
       return;
     }
     const platform = detectVideoPlatform(rawUrl);
@@ -2125,7 +2043,7 @@ export const RajTutorial: React.FC = () => {
     const desc = newBookDesc.trim();
 
     if (!name || !url) {
-      alert('বইয়ের নাম এবং লিংক উভয়ই পূরণ করুন!');
+      showToast('বইয়ের নাম এবং লিংক উভয়ই পূরণ করুন!');
       return;
     }
 
@@ -2189,7 +2107,7 @@ export const RajTutorial: React.FC = () => {
     const desc = editBookDesc.trim();
 
     if (!name || !url) {
-      alert('বইয়ের নাম এবং লিংক দিন!');
+      showToast('বইয়ের নাম এবং লিংক দিন!');
       return;
     }
 
@@ -2718,19 +2636,6 @@ export const RajTutorial: React.FC = () => {
             <img
               src="/assets/aistudio/Money_Logo_2ba717ea.png"
               alt="মানি রিসিট"
-              className="tab-icon-img"
-            />
-          </button>
-          <button
-            type="button"
-            className={`main-tab-btn ${activeTab === 'contacts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('contacts')}
-            title="যোগাযোগ"
-            aria-label="যোগাযোগ"
-          >
-            <img
-              src="/assets/aistudio/Contact_Logo_8b0339b1.png"
-              alt="যোগাযোগ"
               className="tab-icon-img"
             />
           </button>
@@ -3759,28 +3664,6 @@ export const RajTutorial: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-            </div>
-
-            {/* Bottom Footer Options: Excel & PDF Download Buttons */}
-            <div className="pt-3 border-t border-white/10 flex items-center justify-center gap-3 flex-wrap">
-              {hasAdminPrivilege && (
-                <button
-                  onClick={handleDownloadExcel}
-                  className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-sm cursor-pointer"
-                  title="এক্সেল শিট এ ডাউনলোড করুন"
-                >
-                  <i className="fa-solid fa-file-excel text-emerald-400 text-sm"></i>
-                  <span>এক্সেল ডাউনলোড</span>
-                </button>
-              )}
-              <button
-                onClick={handleDownloadContactsPDF}
-                className="bg-purple-600/20 hover:bg-purple-600 text-purple-300 hover:text-white border border-purple-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-sm cursor-pointer"
-                title="কন্টাক্ট তালিকা টেবিল ভিউ এর মতো পিডিএফ ডাউনলোড করুন"
-              >
-                <i className="fa-solid fa-file-pdf text-purple-400 text-sm"></i>
-                <span>পিডিএফ ডাউনলোড</span>
-              </button>
             </div>
           </div>
         )}
