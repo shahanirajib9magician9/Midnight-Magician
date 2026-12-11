@@ -2710,19 +2710,6 @@ export const RajTutorial: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`main-tab-btn ${activeTab === 'bill' ? 'active' : ''}`}
-            onClick={() => setActiveTab('bill')}
-            title="বিল (Invoice)"
-            aria-label="বিল (Invoice)"
-          >
-            <img
-              src="/assets/aistudio/Bill_Logo_831f8727.png"
-              alt="বিল"
-              className="tab-icon-img"
-            />
-          </button>
-          <button
-            type="button"
             className={`main-tab-btn ${activeTab === 'receipt' ? 'active' : ''}`}
             onClick={() => setActiveTab('receipt')}
             title="মানি রিসিট"
