@@ -25,7 +25,7 @@ const firestoreConfig = hasDbInConfig
   : {
       projectId: 'thin-forcaster-tmn89',
       appId: '1:186461683445:web:369e21943fcd424e878fbc',
-      apiKey: firebaseConfig.apiKey,
+      apiKey: import.meta.env.VITE_FIREBASE_DB_API_KEY || firebaseConfig.apiKey,
       authDomain: 'thin-forcaster-tmn89.firebaseapp.com',
       firestoreDatabaseId: FIRESTORE_DB_ID,
     };
@@ -36,6 +36,10 @@ const firestoreApp = getApps().some((a) => a.name === 'firestore-db')
 
 const targetDbId =
   (firestoreConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId || FIRESTORE_DB_ID;
+
+// Authentication for Firestore must use the same Firebase project as the database.
+export const adminAuth = getAuth(firestoreApp);
+export const adminAuthConfigured = hasDbInConfig || Boolean(import.meta.env.VITE_FIREBASE_DB_API_KEY);
 
 export const db = (() => {
   try {
