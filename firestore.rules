@@ -6,6 +6,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    function isOwner() {
+      return request.auth != null && request.auth.token.email_verified == true &&
+             request.auth.token.email == 'rajib.matador@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwner() || (request.auth != null && request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             exists(/databases/$(database)/documents/admin_access/$(request.auth.token.email)));
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && !id.matches('.*[/\\\\\\s].*');
     }
@@ -42,9 +53,11 @@ service cloud.firestore {
              (!('description' in data) || (data.description is string && data.description.size() <= 2000));
     }
 
-    function isValidCoAdmin(data) {
-      return data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
-             data.password is string && data.password.size() > 0 && data.password.size() <= 100;
+    function isValidCoAdmin(id, data) {
+      return data.keys().hasOnly(['email', 'note', 'createdAt']) &&
+             data.email == id && data.email is string && data.email.size() > 0 && data.email.size() <= 150 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
     }
 
     function isValidDraft(data) {
@@ -80,57 +93,67 @@ service cloud.firestore {
     // Public videos collection (YouTube, Facebook, Google Drive)
     match /videos/{videoId} {
       allow read: if true;
-      allow create, update: if isValidId(videoId) && isValidVideo(request.resource.data);
-      allow delete: if isValidId(videoId);
+      allow create, update: if isAdmin() && isValidId(videoId) && isValidVideo(request.resource.data);
+      allow delete: if isAdmin() && isValidId(videoId);
     }
 
     // Public folders collection
     match /folders/{folderId} {
       allow read: if true;
-      allow create, update: if isValidId(folderId) && isValidFolder(request.resource.data);
-      allow delete: if isValidId(folderId);
+      allow create, update: if isAdmin() && isValidId(folderId) && isValidFolder(request.resource.data);
+      allow delete: if isAdmin() && isValidId(folderId);
     }
 
     // Public books collection
     match /books/{bookId} {
       allow read: if true;
-      allow create, update: if isValidId(bookId) && isValidBook(request.resource.data);
-      allow delete: if isValidId(bookId);
+      allow create, update: if isAdmin() && isValidId(bookId) && isValidBook(request.resource.data);
+      allow delete: if isAdmin() && isValidId(bookId);
     }
 
     // Public book folders collection
     match /book_folders/{folderId} {
       allow read: if true;
-      allow create, update: if isValidId(folderId) && isValidBookFolder(request.resource.data);
-      allow delete: if isValidId(folderId);
+      allow create, update: if isAdmin() && isValidId(folderId) && isValidBookFolder(request.resource.data);
+      allow delete: if isAdmin() && isValidId(folderId);
     }
 
-    // Co-admins collection
+    // Legacy records may contain exposed plaintext passwords; never read or write them.
     match /co_admins/{coAdminId} {
-      allow read: if true;
-      allow create, update: if isValidId(coAdminId) && isValidCoAdmin(request.resource.data);
-      allow delete: if isValidId(coAdminId);
+      allow read, write: if false;
+    }
+
+    match /admin_access/{email} {
+      allow get: if isOwner() || (request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == email);
+      allow list: if isOwner();
+      allow create, update: if isOwner() && isValidId(email) && isValidCoAdmin(email, request.resource.data);
+      allow delete: if isOwner() && isValidId(email);
     }
 
     // Khosra Drafts collection
     match /drafts/{draftId} {
       allow read: if true;
-      allow create, update: if isValidId(draftId) && isValidDraft(request.resource.data);
-      allow delete: if isValidId(draftId);
+      allow create: if isValidId(draftId) && isValidDraft(request.resource.data);
+      allow update: if isValidId(draftId) && isValidDraft(request.resource.data) &&
+        ((!draftId.matches('^gimmick_.*') && resource.data.get('backgroundStyle', '') != '__gimmick__' &&
+          request.resource.data.get('backgroundStyle', '') != '__gimmick__') || isAdmin());
+      allow delete: if isValidId(draftId) &&
+        ((!draftId.matches('^gimmick_.*') && resource.data.get('backgroundStyle', '') != '__gimmick__') || isAdmin());
     }
 
     // Magicians Contacts collection
     match /contacts/{contactId} {
       allow read: if true;
-      allow create, update: if isValidId(contactId) && isValidContact(request.resource.data);
-      allow delete: if isValidId(contactId);
+      allow create, update: if isAdmin() && isValidId(contactId) && isValidContact(request.resource.data);
+      allow delete: if isOwner() && isValidId(contactId);
     }
 
     // Magic Gimmick Products collection (users can list and sell products)
     match /gimmicks/{gimmickId} {
       allow read: if true;
-      allow create, update: if isValidId(gimmickId) && isValidGimmick(request.resource.data);
-      allow delete: if isValidId(gimmickId);
+      allow create: if isValidId(gimmickId) && isValidGimmick(request.resource.data);
+      allow update, delete: if isAdmin() && isValidId(gimmickId) &&
+        (request.method == 'delete' || isValidGimmick(request.resource.data));
     }
   }
 }

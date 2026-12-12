@@ -49,6 +49,26 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          globIgnores: [
+            '**/assets/GimmickPage-*.js',
+            '**/assets/KhosraNotepad-*.js',
+            '**/assets/KhosraBillReceipt-*.js',
+            '**/assets/pdfExport-*.js',
+            '**/assets/jspdf.es.min-*.js',
+            '**/assets/html2canvas.esm-*.js',
+            '**/assets/index.es-*.js',
+            '**/assets/purify.es-*.js',
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: ({ sameOrigin, request }) => sameOrigin && request.destination === 'script',
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'optional-scripts',
+                expiration: { maxEntries: 40, maxAgeSeconds: 30 * 24 * 60 * 60 },
+              },
+            },
+          ],
         },
       }),
     ],
@@ -71,15 +91,6 @@ export default defineConfig(() => {
             }
             if (id.includes('firebase') || id.includes('@firebase')) {
               return 'vendor-firebase';
-            }
-            if (id.includes('html2canvas')) {
-              return 'vendor-html2canvas';
-            }
-            if (id.includes('jspdf')) {
-              return 'vendor-jspdf';
-            }
-            if (id.includes('core-js')) {
-              return 'vendor-polyfills';
             }
           },
         },

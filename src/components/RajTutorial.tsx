@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   collection,
   onSnapshot,
@@ -7,8 +8,11 @@ import {
   doc,
   query,
   getDocs,
+  getDocFromServer,
 } from 'firebase/firestore';
 import {
+  adminAuth,
+  adminAuthConfigured,
   db,
   testConnection,
   handleFirestoreError,
@@ -85,7 +89,6 @@ export interface TutorialBook {
 export interface CoAdminItem {
   id: string;
   email: string;
-  password: string;
   note?: string;
   createdAt?: string;
 }
@@ -131,7 +134,6 @@ const initialDefaultContacts: MagicianContact[] = [
 ];
 
 const OWNER_EMAIL = 'rajib.matador@gmail.com';
-const OWNER_PASSWORD = 'R@j01923#';
 
 const initialDefaultVideos: TutorialVideo[] = [
   { id: 'TDK_gm1Flyk', name: 'ব্যাগ', youtubeId: 'TDK_gm1Flyk', folder: 'শাহানী রাজীব' },
@@ -351,23 +353,8 @@ export const RajTutorial: React.FC = () => {
   }, [standaloneApp]);
 
   // Authentication Role State
-  const [authRole, setAuthRole] = useState<AuthRole>(() => {
-    try {
-      const saved = localStorage.getItem('raj_tutorial_role');
-      if (saved === 'main_admin' || saved === 'co_admin') return saved;
-    } catch {
-      // ignore
-    }
-    return 'none';
-  });
-
-  const [loggedInEmail, setLoggedInEmail] = useState<string>(() => {
-    try {
-      return localStorage.getItem('raj_tutorial_email') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [authRole, setAuthRole] = useState<AuthRole>('none');
+  const [loggedInEmail, setLoggedInEmail] = useState('');
 
   // Header Dropdown Menu State
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
@@ -383,9 +370,7 @@ export const RajTutorial: React.FC = () => {
   const [isCoAdminModalOpen, setIsCoAdminModalOpen] = useState(false);
   const [coAdmins, setCoAdmins] = useState<CoAdminItem[]>([]);
   const [newCoAdminEmail, setNewCoAdminEmail] = useState('');
-  const [newCoAdminPassword, setNewCoAdminPassword] = useState('');
   const [newCoAdminNote, setNewCoAdminNote] = useState('');
-  const [showNewCoAdminPass, setShowNewCoAdminPass] = useState(false);
   const [coAdminFormError, setCoAdminFormError] = useState('');
 
   // Toast notification
@@ -1383,34 +1368,48 @@ export const RajTutorial: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
-  // Listen to Firestore 'co_admins' collection in real-time
   useEffect(() => {
-    const caRef = collection(db, 'co_admins');
-    const q = query(caRef);
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: CoAdminItem[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          if (data.email && data.password) {
-            list.push({
-              id: docSnap.id,
-              email: data.email,
-              password: data.password,
-              note: data.note || '',
-              createdAt: data.createdAt || '',
-            });
-          }
-        });
-        setCoAdmins(list);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'co_admins');
+    if (!adminAuthConfigured) return;
+    let stopMembership: (() => void) | undefined;
+    const unsubscribe = onAuthStateChanged(adminAuth, (user) => {
+      stopMembership?.();
+      setAuthRole('none');
+      setLoggedInEmail('');
+      if (!user?.email || !user.emailVerified) return;
+      const email = user.email;
+      if (email === OWNER_EMAIL) {
+        setAuthRole('main_admin');
+        setLoggedInEmail(email);
+        return;
       }
-    );
-    return () => unsubscribe();
+      stopMembership = onSnapshot(doc(db, 'admin_access', email), (snapshot) => {
+        setAuthRole(snapshot.exists() ? 'co_admin' : 'none');
+        setLoggedInEmail(snapshot.exists() ? email : '');
+      }, () => {
+        setAuthRole('none');
+        setLoggedInEmail('');
+      });
+    });
+    return () => {
+      stopMembership?.();
+      unsubscribe();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isMainAdmin) {
+      setCoAdmins([]);
+      return;
+    }
+    return onSnapshot(collection(db, 'admin_access'), (snapshot) => {
+      setCoAdmins(snapshot.docs.map((entry) => ({
+        id: entry.id,
+        email: entry.id,
+        note: entry.data().note || '',
+        createdAt: entry.data().createdAt || '',
+      })));
+    }, (error) => handleFirestoreError(error, OperationType.GET, 'admin_access'));
+  }, [isMainAdmin]);
 
   // Seed default items ONLY when Firestore collections are empty
   useEffect(() => {
@@ -1573,67 +1572,43 @@ export const RajTutorial: React.FC = () => {
     }
   };
 
-  // Auth Submit
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const enteredEmail = loginEmail.trim().toLowerCase();
-    const enteredPass = loginPassword.trim();
-
-    // 1. Check Main Admin (Owner)
-    if (enteredEmail === OWNER_EMAIL.toLowerCase() && enteredPass === OWNER_PASSWORD) {
-      setAuthRole('main_admin');
-      setLoggedInEmail(OWNER_EMAIL);
-      try {
-        localStorage.setItem('raj_tutorial_role', 'main_admin');
-        localStorage.setItem('raj_tutorial_email', OWNER_EMAIL);
-      } catch {
-        // ignore
+    setLoginError('');
+    if (!adminAuthConfigured) {
+      setLoginError('নিরাপদ এডমিন লগইন এখনও কনফিগার করা হয়নি।');
+      return;
+    }
+    try {
+      const { user } = await signInWithEmailAndPassword(adminAuth, loginEmail.trim().toLowerCase(), loginPassword);
+      if (!user.email || !user.emailVerified ||
+          (user.email !== OWNER_EMAIL && !(await getDocFromServer(doc(db, 'admin_access', user.email))).exists())) {
+        await signOut(adminAuth);
+        setLoginError('যাচাইকৃত এডমিন অ্যাকাউন্ট প্রয়োজন।');
+        return;
       }
       setIsLoginModalOpen(false);
       setLoginPassword('');
-      setLoginError('');
-      showToast('স্বাগতম! মূল এডমিন (Owner) হিসেবে লগইন সফল হয়েছে।');
-      return;
+      showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
+    } catch {
+      await signOut(adminAuth).catch(() => {});
+      setLoginError('লগইন যাচাই করা যায়নি। অ্যাকাউন্ট ও সংযোগ পরীক্ষা করুন।');
     }
-
-    // 2. Check Co-Admin list
-    const matchedCoAdmin = coAdmins.find(
-      (ca) => ca.email.trim().toLowerCase() === enteredEmail && ca.password === enteredPass
-    );
-
-    if (matchedCoAdmin) {
-      setAuthRole('co_admin');
-      setLoggedInEmail(matchedCoAdmin.email);
-      try {
-        localStorage.setItem('raj_tutorial_role', 'co_admin');
-        localStorage.setItem('raj_tutorial_email', matchedCoAdmin.email);
-      } catch {
-        // ignore
-      }
-      setIsLoginModalOpen(false);
-      setLoginPassword('');
-      setLoginError('');
-      showToast(`স্বাগতম! কো-এডমিন হিসেবে লগইন সফল হয়েছে (${matchedCoAdmin.email})।`);
-      return;
-    }
-
-    setLoginError('ইমেইল অথবা পাসওয়ার্ড সঠিক নয়! সঠিক এডমিন ক্রেডেনশিয়াল দিন।');
   };
 
   const handleLogout = () => {
     setConfirmDialog({
       message: 'আপনি কি লগআউট করতে চান?',
       confirmLabel: 'লগআউট',
-      onConfirm: () => {
-        setAuthRole('none');
-        setLoggedInEmail('');
+      onConfirm: async () => {
         try {
-          localStorage.removeItem('raj_tutorial_role');
-          localStorage.removeItem('raj_tutorial_email');
+          await signOut(adminAuth);
+          setAuthRole('none');
+          setLoggedInEmail('');
+          showToast('লগআউট সম্পন্ন হয়েছে।');
         } catch {
-          // ignore
+          showToast('লগআউট করা যায়নি। আবার চেষ্টা করুন।');
         }
-        showToast('লগআউট সম্পন্ন হয়েছে।');
       },
     });
   };
@@ -1643,10 +1618,9 @@ export const RajTutorial: React.FC = () => {
     e.preventDefault();
     if (!isMainAdmin) return;
     const email = newCoAdminEmail.trim().toLowerCase();
-    const pass = newCoAdminPassword.trim();
 
-    if (!email || !pass) {
-      setCoAdminFormError('ইমেইল এবং পাসওয়ার্ড দুটিই পূরণ করুন!');
+    if (!email || email.length > 128 || /[\/\s]/.test(email)) {
+      setCoAdminFormError('সঠিক ইমেইল দিন।');
       return;
     }
 
@@ -1656,30 +1630,19 @@ export const RajTutorial: React.FC = () => {
     }
 
     try {
-      const docId = 'ca_' + email.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const newEntry: CoAdminItem = {
-        id: docId,
+      await setDoc(doc(db, 'admin_access', email), {
         email,
-        password: pass,
-        note: newCoAdminNote.trim(),
+        note: newCoAdminNote.trim().slice(0, 200),
         createdAt: new Date().toLocaleDateString('bn-BD'),
-      };
-
-      await setDoc(doc(db, 'co_admins', docId), {
-        email: newEntry.email,
-        password: newEntry.password,
-        note: newEntry.note,
-        createdAt: newEntry.createdAt,
       });
 
       setNewCoAdminEmail('');
-      setNewCoAdminPassword('');
       setNewCoAdminNote('');
       setCoAdminFormError('');
       showToast(`কো-এডমিন (${email}) সফলভাবে যুক্ত হয়েছে!`);
     } catch (error) {
       showToast('কো-এডমিন যুক্ত করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.WRITE, 'co_admins');
+      handleFirestoreError(error, OperationType.WRITE, 'admin_access');
     }
   };
 
@@ -1690,11 +1653,11 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'বাতিল করুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'co_admins', id));
+          await deleteDoc(doc(db, 'admin_access', id));
           showToast(`কো-এডমিন (${email}) রিমুভ করা হয়েছে।`);
         } catch (error) {
           showToast('কো-এডমিন রিমুভ করতে সমস্যা হয়েছে।');
-          handleFirestoreError(error, OperationType.DELETE, `co_admins/${id}`);
+          handleFirestoreError(error, OperationType.DELETE, `admin_access/${id}`);
         }
       },
     });
@@ -3792,8 +3755,10 @@ export const RajTutorial: React.FC = () => {
                 )}
 
                 <div className="form-group">
-                  <label>ইমেইল এড্রেস:</label>
+                  <label htmlFor="admin-email">ইমেইল এড্রেস:</label>
                   <input
+                    id="admin-email"
+                    autoComplete="username"
                     type="email"
                     className="form-control"
                     value={loginEmail}
@@ -3804,9 +3769,11 @@ export const RajTutorial: React.FC = () => {
                 </div>
 
                 <div className="form-group">
-                  <label>পাসওয়ার্ড:</label>
+                  <label htmlFor="admin-password">পাসওয়ার্ড:</label>
                   <div className="relative flex items-center">
                     <input
+                      id="admin-password"
+                      autoComplete="current-password"
                       type={showPassword ? 'text' : 'password'}
                       className="form-control"
                       value={loginPassword}
@@ -3865,7 +3832,7 @@ export const RajTutorial: React.FC = () => {
 
             <div className="modal-body">
               <p className="text-[11px] text-zinc-300 mb-3 leading-relaxed">
-                যাদের কো-এডমিন বানাতে চান তাদের ইমেইল ও পাসওয়ার্ড লিখে যুক্ত করুন। লিংক শেয়ার করার পর তারা এই ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করে ভিডিও ও বই যোগ করতে পারবে।
+                কো-এডমিনের যাচাইকৃত Firebase অ্যাকাউন্টের ইমেইল যুক্ত করুন। প্রত্যেকে নিজস্ব পাসওয়ার্ড ব্যবহার করে লগইন করবেন।
               </p>
 
               {coAdminFormError && (
@@ -3904,27 +3871,7 @@ export const RajTutorial: React.FC = () => {
                       required
                     />
                   </div>
-                  <div className="relative flex items-center">
-                    <input
-                      type={showNewCoAdminPass ? 'text' : 'password'}
-                      className="form-control"
-                      placeholder="পাসওয়ার্ড নির্ধারণ..."
-                      value={newCoAdminPassword}
-                      onChange={(e) => setNewCoAdminPassword(e.target.value)}
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowNewCoAdminPass((p) => !p)}
-                      className="absolute right-2 text-zinc-400 hover:text-white text-xs cursor-pointer"
-                    >
-                      <i
-                        className={`fa-solid ${
-                          showNewCoAdminPass ? 'fa-eye-slash' : 'fa-eye'
-                        }`}
-                      ></i>
-                    </button>
-                  </div>
+
                 </div>
 
                 <button
@@ -3964,12 +3911,7 @@ export const RajTutorial: React.FC = () => {
                         </div>
                         <div className="text-[10px] text-zinc-400 flex items-center gap-2 mt-0.5">
                           {ca.note && <span>নোট: {ca.note}</span>}
-                          <span>
-                            পাসওয়ার্ড:{' '}
-                            <code className="bg-black/40 px-1 rounded text-purple-300">
-                              {ca.password}
-                            </code>
-                          </span>
+
                         </div>
                       </div>
 
