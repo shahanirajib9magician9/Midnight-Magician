@@ -47,9 +47,6 @@ import './RSPlayer.css';
 const KhosraNotepad = React.lazy(() =>
   import('./KhosraNotepad').then((m) => ({ default: m.KhosraNotepad }))
 );
-const KhosraBillView = React.lazy(() =>
-  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraBillView }))
-);
 const KhosraMoneyReceiptView = React.lazy(() =>
   import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraMoneyReceiptView }))
 );
@@ -2325,7 +2322,7 @@ export const RajTutorial: React.FC = () => {
   };
 
   return (
-    <div className="rs-player-wrapper relative">
+    <div className={`rs-player-wrapper relative ${activeTab === 'bill' ? 'bill-wrapper-mode' : ''}`}>
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-5 z-[9999] bg-[#00d2ff] text-[#12121e] px-4 py-2 rounded-xl shadow-2xl font-bold text-xs flex items-center gap-2 animate-bounce border border-white/20">
@@ -2334,7 +2331,7 @@ export const RajTutorial: React.FC = () => {
         </div>
       )}
 
-      <div className={`player-container ${activeTab === 'drafts' || activeTab === 'bill' || activeTab === 'receipt' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
+      <div className={`player-container ${activeTab === 'bill' ? 'bill-mode' : activeTab === 'drafts' || activeTab === 'receipt' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
         {/* Header */}
         <div className="header">
           <div className="flex items-center gap-2 flex-wrap">
@@ -2384,6 +2381,7 @@ export const RajTutorial: React.FC = () => {
                     return;
                   }
                   setModalSelectedFolder(allVideoFolders[0] || 'সাধারণ');
+                  setAddMode('single');
                   setIsAddTrackModalOpen(true);
                 }}
                 title="নতুন ভিডিও যোগ করুন"
@@ -2628,6 +2626,19 @@ export const RajTutorial: React.FC = () => {
               src="/assets/aistudio/Books_05f65e05.png"
               alt="বই"
               className="tab-icon-img tab-icon-img--large"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'bill' ? 'active' : ''}`}
+            onClick={() => setActiveTab('bill')}
+            title="Bill"
+            aria-label="Bill"
+          >
+            <img
+              src="/assets/aistudio/Bill_Logo_831f8727.png"
+              alt="Bill"
+              className="tab-icon-img"
             />
           </button>
           <button
@@ -3342,17 +3353,42 @@ export const RajTutorial: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== TAB 3 & 4: BILL / RECEIPT (AND STANDALONE KHOSRA) ==================== */}
-        {(activeTab === 'bill' || activeTab === 'receipt' || activeTab === 'drafts') && (
+        {/* ==================== TAB 3: EMBEDDED BILL IFRAME ==================== */}
+        {activeTab === 'bill' && (
+          <div className="flex-1 flex flex-col w-full min-h-[75dvh] rounded-2xl overflow-hidden border border-white/10 bg-[#0d0d17]">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#18182d] border-b border-white/10 text-xs">
+              <span className="text-zinc-300 flex items-center gap-1.5">
+                <i className="fa-solid fa-circle-info text-amber-400"></i>
+                <span>পেজটি iframe-এ লোড না হলে পাশের বাটনে ক্লিক করে নতুন ট্যাবে খুলুন।</span>
+              </span>
+              <a
+                href="https://ais-pre-tenhxmjthe732qlfufbpvu-547946221801.asia-east1.run.app/?embed=true"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00d2ff] hover:brightness-110 text-[#061524] font-bold transition-all no-underline"
+              >
+                <i className="fa-solid fa-arrow-up-right-from-square text-[11px]"></i>
+                <span>নতুন ট্যাবে খুলুন</span>
+              </a>
+            </div>
+            <iframe
+              src="https://ais-pre-tenhxmjthe732qlfufbpvu-547946221801.asia-east1.run.app/?embed=true"
+              title="Bill"
+              className="w-full h-full flex-1 min-h-[70dvh] border-0 block"
+              allow="clipboard-write; clipboard-read; fullscreen"
+            />
+          </div>
+        )}
+
+        {/* ==================== TAB 4: RECEIPT (AND STANDALONE KHOSRA) ==================== */}
+        {(activeTab === 'receipt' || activeTab === 'drafts') && (
           <div className="pt-1">
             <React.Suspense
               fallback={
                 <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
               }
             >
-              {activeTab === 'bill' ? (
-                <KhosraBillView onNotify={showToast} />
-              ) : activeTab === 'receipt' ? (
+              {activeTab === 'receipt' ? (
                 <KhosraMoneyReceiptView />
               ) : (
                 <KhosraNotepad standaloneMode={standaloneApp === 'khosra'} />
