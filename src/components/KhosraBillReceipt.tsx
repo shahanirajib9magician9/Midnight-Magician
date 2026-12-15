@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { MoneyReceiptView } from './MoneyReceiptView';
 import {
   formatImageUrl,
   getImageFallbackUrl,
@@ -2972,17 +2973,5 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
 };
 
 export const KhosraMoneyReceiptView: React.FC = () => {
-  return (
-    <div className="bg-[#18182b] border border-pink-500/35 rounded-2xl p-6 sm:p-8 text-center space-y-3 shadow-xl">
-      <img
-        src="/assets/aistudio/Money_Logo_2ba717ea.png"
-        alt="মানি রিসিট"
-        className="w-16 h-16 mx-auto object-contain drop-shadow-lg"
-      />
-      <h3 className="text-base sm:text-lg font-extrabold text-white">মানি রিসিট (Money Receipt)</h3>
-      <p className="text-xs text-zinc-300 max-w-md mx-auto leading-relaxed">
-        মানি রিসিট তৈরি ও ডাউনলোডের ফর্ম এবং প্রিভিউ পরবর্তীতে আপনার দেওয়া নির্দেশনা অনুযায়ী এখানে যুক্ত করা হবে।
-      </p>
-    </div>
-  );
+  return <MoneyReceiptView />;
 };

@@ -90,6 +90,20 @@ service cloud.firestore {
              (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
     }
 
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['ownerUid', 'billNo', 'billDate', 'paymentStatus', 'totalAmount', 'updatedAt', 'data']) &&
+             data.keys().hasOnly(['ownerUid', 'ownerEmail', 'billNo', 'billDate', 'clientName', 'paymentStatus', 'totalAmount', 'updatedAt', 'data']) &&
+             data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() > 0 && data.ownerUid.size() <= 128 &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 200)) &&
+             data.billNo is string && data.billNo.size() > 0 && data.billNo.size() <= 80 &&
+             data.billDate is string && data.billDate.size() <= 40 &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 200)) &&
+             data.paymentStatus in ['পরিশোধিত', 'আংশিক পরিশোধিত', 'বকেয়া', 'উল্লেখ নেই'] &&
+             (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 &&
+             data.updatedAt is string && data.updatedAt.size() <= 80 &&
+             data.data is map;
+    }
+
     // Public videos collection (YouTube, Facebook, Google Drive)
     match /videos/{videoId} {
       allow read: if true;
@@ -154,6 +168,22 @@ service cloud.firestore {
       allow create: if isValidId(gimmickId) && isValidGimmick(request.resource.data);
       allow update, delete: if isAdmin() && isValidId(gimmickId) &&
         (request.method == 'delete' || isValidGimmick(request.resource.data));
+    }
+
+    // Per-user Magic Show Invoices collection
+    match /invoices/{billId} {
+      allow get: if request.auth != null && request.auth.token.email_verified == true && isValidId(billId) &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow list: if request.auth != null && request.auth.token.email_verified == true &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if request.auth != null && request.auth.token.email_verified == true && isValidId(billId) &&
+        isValidInvoice(request.resource.data);
+      allow update: if request.auth != null && request.auth.token.email_verified == true && isValidId(billId) &&
+        isValidInvoice(request.resource.data) &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if request.auth != null && request.auth.token.email_verified == true && isValidId(billId) &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
     }
   }
 }

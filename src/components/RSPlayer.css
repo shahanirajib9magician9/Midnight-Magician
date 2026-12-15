@@ -36,22 +36,19 @@
   box-shadow: 0 25px 65px rgba(0, 0, 0, 0.85), 0 0 35px rgba(245, 158, 11, 0.1);
 }
 
-/* Full-area layout when viewing embedded Bill iframe */
-.rs-player-wrapper.bill-wrapper-mode {
-  padding: 8px;
-  min-height: 100dvh;
-  align-items: stretch;
+/* Spacious layout for Money Receipt 3-column editor & 816px check preview */
+.player-container.receipt-mode {
+  max-width: 1120px;
+  border-color: rgba(244, 63, 94, 0.32);
+  box-shadow: 0 25px 65px rgba(0, 0, 0, 0.85), 0 0 35px rgba(244, 63, 94, 0.08);
 }
 
+/* Spacious 12-column Invoice Builder layout for 'বিল ফর ম্যাজিক শো' */
 .player-container.bill-mode {
-  max-width: 100%;
+  max-width: 1380px;
   width: 100%;
-  min-height: calc(100dvh - 16px);
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  border-radius: 20px;
-  border-color: rgba(0, 210, 255, 0.35);
+  border-color: rgba(243, 213, 116, 0.35);
+  box-shadow: 0 25px 65px rgba(0, 0, 0, 0.85), 0 0 35px rgba(243, 213, 116, 0.08);
 }
 
 /* Spacious responsive layout for 'বই' and 'Gimmick' tabs to show all covers comfortably */

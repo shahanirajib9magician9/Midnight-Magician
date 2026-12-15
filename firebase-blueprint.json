@@ -331,6 +331,57 @@
         }
       },
       "required": ["name", "price", "whatsappNumber"]
+    },
+    "magicShowInvoice": {
+      "title": "Magic Show Invoice",
+      "description": "Per-user synced Magic Show invoice saved from the Bill Builder",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the invoice owner",
+          "maxLength": 128
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Email of the invoice owner",
+          "maxLength": 200
+        },
+        "billNo": {
+          "type": "string",
+          "description": "Invoice number such as INV-1050",
+          "maxLength": 80
+        },
+        "billDate": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD",
+          "maxLength": 40
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Client name",
+          "maxLength": 200
+        },
+        "paymentStatus": {
+          "type": "string",
+          "description": "পরিশোধিত, আংশিক পরিশোধিত, বকেয়া, or উল্লেখ নেই",
+          "maxLength": 40
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Computed invoice total in BDT"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last saved ISO timestamp",
+          "maxLength": 80
+        },
+        "data": {
+          "type": "object",
+          "description": "Structured invoice fields map"
+        }
+      },
+      "required": ["ownerUid", "billNo", "billDate", "paymentStatus", "totalAmount", "updatedAt", "data"]
     }
   },
   "firestore": {
@@ -369,6 +420,10 @@
     "/gimmicks/{gimmickId}": {
       "schema": "gimmickProduct",
       "description": "Collection of magic gimmick products for sale"
+    },
+    "/invoices/{billId}": {
+      "schema": "magicShowInvoice",
+      "description": "Per-user Magic Show invoices synced from Bill Builder"
     }
   }
 }
