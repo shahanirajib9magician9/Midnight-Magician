@@ -17,13 +17,14 @@ import {
   formatBanglaCurrencyNumber,
   formatBanglaSlashDate,
   getContrastForeground,
+  getReceiptImageCandidates,
   getTodayIsoDate,
   hexToRgba,
+  inlineImageFromCandidates,
   isDarkColor,
   numberToBanglaWords,
   parseAmountNumber,
-  resolveReceiptImageSrc,
-  sourceToInlineDataUrl,
+  toAppAssetUrl,
   toBanglaDigits,
 } from '../utils/moneyReceiptUtils';
 
@@ -253,7 +254,7 @@ function createInitialBillData(applySavedBrand = true): MagicBillFormData {
     signerCompany: brand.signerCompany ?? 'মিডনাইট ম্যাজিশিয়ান',
     signerPhone: brand.signerPhone ?? '+৮৮০১৯২৩-৮৬৬২৮৩',
     footerText: brand.footerText ?? 'ধন্যবাদ! আপনার অনুষ্ঠানকে স্মরণীয় করে রাখার জন্য আমাদের সাথে থাকার অনুরোধ রইলো।',
-    logoUrl: brand.logoUrl ?? '/assets/aistudio/Bill_Logo_831f8727.png',
+    logoUrl: brand.logoUrl ?? toAppAssetUrl('/assets/aistudio/Bill_Logo_831f8727.png'),
     logoOffsetX: brand.logoOffsetX ?? 0,
     logoOffsetY: brand.logoOffsetY ?? 0,
     logoZoom: brand.logoZoom ?? 100,
@@ -1076,10 +1077,12 @@ export const MagicBillBuilder: React.FC = () => {
   const [sheetMeasuredHeight, setSheetMeasuredHeight] = useState(INVOICE_MIN_HEIGHT);
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [isExportingPdfMode, setIsExportingPdfMode] = useState<'portrait' | 'landscape' | null>(null);
-  const [mediaErrors, setMediaErrors] = useState<Record<'logo' | 'signature' | 'watermark', boolean>>({
-    logo: false,
-    signature: false,
-    watermark: false,
+  const [mediaAttemptIndex, setMediaAttemptIndex] = useState<
+    Record<'logo' | 'signature' | 'watermark', number>
+  >({
+    logo: 0,
+    signature: 0,
+    watermark: 0,
   });
   const [exportInlineImages, setExportInlineImages] = useState<{
     logo: string;
@@ -1206,25 +1209,41 @@ export const MagicBillBuilder: React.FC = () => {
     return () => ro.disconnect();
   }, [page, data.items.length, data.subLine]);
 
-  // Reset error states when URL changes
+  // Reset candidate attempt index when URL changes
   useEffect(() => {
-    setMediaErrors((p) => ({ ...p, logo: false }));
+    setMediaAttemptIndex((p) => ({ ...p, logo: 0 }));
   }, [data.logoUrl]);
   useEffect(() => {
-    setMediaErrors((p) => ({ ...p, signature: false }));
+    setMediaAttemptIndex((p) => ({ ...p, signature: 0 }));
   }, [data.signatureUrl]);
   useEffect(() => {
-    setMediaErrors((p) => ({ ...p, watermark: false }));
+    setMediaAttemptIndex((p) => ({ ...p, watermark: 0 }));
   }, [data.watermarkUrl]);
+
+  const imageCandidates = useMemo(
+    () => ({
+      logo: getReceiptImageCandidates(data.logoUrl),
+      signature: getReceiptImageCandidates(data.signatureUrl),
+      watermark: getReceiptImageCandidates(data.watermarkUrl),
+    }),
+    [data.logoUrl, data.signatureUrl, data.watermarkUrl]
+  );
 
   const resolvedImages = useMemo(
     () => ({
-      logo: mediaErrors.logo ? '' : resolveReceiptImageSrc(data.logoUrl),
-      signature: mediaErrors.signature ? '' : resolveReceiptImageSrc(data.signatureUrl),
-      watermark: mediaErrors.watermark ? '' : resolveReceiptImageSrc(data.watermarkUrl),
+      logo: imageCandidates.logo[mediaAttemptIndex.logo] || '',
+      signature: imageCandidates.signature[mediaAttemptIndex.signature] || '',
+      watermark: imageCandidates.watermark[mediaAttemptIndex.watermark] || '',
     }),
-    [data.logoUrl, data.signatureUrl, data.watermarkUrl, mediaErrors]
+    [imageCandidates, mediaAttemptIndex]
   );
+
+  const handleImageSlotError = (slot: 'logo' | 'signature' | 'watermark') => {
+    setMediaAttemptIndex((prev) => ({
+      ...prev,
+      [slot]: prev[slot] + 1,
+    }));
+  };
 
   const updateField = <K extends keyof MagicBillFormData>(key: K, value: MagicBillFormData[K]) => {
     setData((prev) => ({ ...prev, [key]: value }));
@@ -1247,12 +1266,25 @@ export const MagicBillBuilder: React.FC = () => {
     try {
       const res = await signInWithPopup(adminAuth, provider);
       setStatusMessage(`সিঙ্ক যুক্ত: ${res.user.email || 'অ্যাকাউন্ট'}`);
-    } catch {
+    } catch (primaryErr) {
+      const primaryCode = (primaryErr as { code?: string })?.code || '';
+      if (primaryCode === 'auth/unauthorized-domain') {
+        setStatusMessage(
+          'এই ডোমেইন Firebase Authorized Domains-এ যোগ নেই (লোকাল সেভ চালু আছে)'
+        );
+        setIsSyncingCloud(false);
+        return;
+      }
       try {
         const resFallback = await signInWithPopup(auth, provider);
         setStatusMessage(`লগইন সম্পন্ন: ${resFallback.user.email || 'অ্যাকাউন্ট'}`);
-      } catch {
-        setStatusMessage('গুগল লগইন সম্পন্ন হয়নি, লোকাল সেভ চালু আছে');
+      } catch (fallbackErr) {
+        const fallbackCode = (fallbackErr as { code?: string })?.code || '';
+        setStatusMessage(
+          fallbackCode === 'auth/unauthorized-domain'
+            ? 'এই ডোমেইন Firebase Authorized Domains-এ যোগ নেই (লোকাল সেভ চালু আছে)'
+            : 'গুগল লগইন সম্পন্ন হয়নি, লোকাল সেভ চালু আছে'
+        );
       }
     } finally {
       setIsSyncingCloud(false);
@@ -1561,12 +1593,12 @@ export const MagicBillBuilder: React.FC = () => {
   // Export captures (3x PNG + Portrait 1x PDF + Landscape 2x PDF)
   const captureInvoicePngDataUrl = async (): Promise<{ dataUrl: string; width: number; height: number }> => {
     const [inlineLogo, inlineSignature, inlineWatermark] = await Promise.all([
-      resolvedImages.logo ? sourceToInlineDataUrl(resolvedImages.logo).catch(() => '') : Promise.resolve(''),
-      resolvedImages.signature
-        ? sourceToInlineDataUrl(resolvedImages.signature).catch(() => '')
+      data.logoUrl.trim() ? inlineImageFromCandidates(data.logoUrl).catch(() => '') : Promise.resolve(''),
+      data.signatureUrl.trim()
+        ? inlineImageFromCandidates(data.signatureUrl).catch(() => '')
         : Promise.resolve(''),
-      resolvedImages.watermark
-        ? sourceToInlineDataUrl(resolvedImages.watermark).catch(() => '')
+      data.watermarkUrl.trim()
+        ? inlineImageFromCandidates(data.watermarkUrl).catch(() => '')
         : Promise.resolve(''),
     ]);
 
@@ -1910,7 +1942,7 @@ export const MagicBillBuilder: React.FC = () => {
       <div className="bg-[#111120] border border-[#F3D574]/30 rounded-2xl px-3.5 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center gap-2.5 shrink-0">
           <img
-            src="/assets/aistudio/Bill_Logo_831f8727.png"
+            src={toAppAssetUrl('/assets/aistudio/Bill_Logo_831f8727.png')}
             alt="বিল ফর ম্যাজিক শো"
             className="w-9 h-9 object-contain rounded-xl bg-white/5 p-1 border border-[#F3D574]/30"
           />
@@ -2877,9 +2909,7 @@ export const MagicBillBuilder: React.FC = () => {
                       resolvedLogoSrc={resolvedImages.logo}
                       resolvedSignatureSrc={resolvedImages.signature}
                       resolvedWatermarkSrc={resolvedImages.watermark}
-                      onImageError={(slot) =>
-                        setMediaErrors((prev) => ({ ...prev, [slot]: true }))
-                      }
+                      onImageError={handleImageSlotError}
                     />
                   </div>
                 </div>

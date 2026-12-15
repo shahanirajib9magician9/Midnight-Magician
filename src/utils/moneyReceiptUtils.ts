@@ -1,3 +1,9 @@
+import {
+  formatImageUrl,
+  getImageFallbackUrl,
+  getImageThirdFallbackUrl,
+} from './urlHelper';
+
 const BANGLA_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'] as const;
 
 const BANGLA_MONTHS = [
@@ -206,27 +212,48 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function resolveReceiptImageSrc(rawInput: string): string {
-  const trimmed = rawInput.trim();
+export function toAppAssetUrl(path: string): string {
+  const trimmed = path.trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const clean = trimmed.replace(/^\.?\//, '');
+  const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || './';
+  return base.endsWith('/') ? `${base}${clean}` : `${base}/${clean}`;
+}
+
+export function getReceiptImageCandidates(rawInput: string): string[] {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return [];
 
   if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
-    return trimmed;
+    return [trimmed];
   }
 
   if (trimmed.startsWith('/api/image-proxy')) {
-    return trimmed;
+    return [trimmed];
   }
 
   if (trimmed.startsWith('/') || trimmed.startsWith('./')) {
-    return trimmed;
+    return [toAppAssetUrl(trimmed), trimmed].filter((v, i, a) => Boolean(v) && a.indexOf(v) === i);
   }
 
   if (/^https?:\/\//i.test(trimmed)) {
-    return `/api/image-proxy?url=${encodeURIComponent(trimmed)}`;
+    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(trimmed)}`;
+    const direct = formatImageUrl(trimmed);
+    const fb1 = getImageFallbackUrl(trimmed);
+    const fb2 = getImageThirdFallbackUrl(trimmed);
+    return [proxyUrl, direct, fb1, fb2, trimmed].filter(
+      (v, i, arr): v is string => Boolean(v) && arr.indexOf(v) === i
+    );
   }
 
-  return trimmed;
+  return [trimmed];
+}
+
+export function resolveReceiptImageSrc(rawInput: string): string {
+  return getReceiptImageCandidates(rawInput)[0] || '';
 }
 
 export async function compressReceiptImageFile(file: File, maxDimension = 900): Promise<string> {
@@ -300,6 +327,10 @@ export async function sourceToInlineDataUrl(src: string): Promise<string> {
     throw new Error(`ইমেজ ফেচ ব্যর্থ (HTTP ${response.status})`);
   }
   const blob = await response.blob();
+  const mime = (blob.type || '').toLowerCase();
+  if (mime && !mime.startsWith('image/')) {
+    throw new Error('লিংকটি ইমেজ ফাইল নয়');
+  }
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
@@ -313,3 +344,17 @@ export async function sourceToInlineDataUrl(src: string): Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
+
+export async function inlineImageFromCandidates(rawInput: string): Promise<string> {
+  const candidates = getReceiptImageCandidates(rawInput);
+  for (const candidate of candidates) {
+    try {
+      const dataUrl = await sourceToInlineDataUrl(candidate);
+      if (dataUrl) return dataUrl;
+    } catch {
+      // Continue trying next candidate (e.g. direct URL if /api/image-proxy 404s on static host)
+    }
+  }
+  return '';
+}
+

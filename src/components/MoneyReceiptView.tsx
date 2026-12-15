@@ -6,13 +6,14 @@ import {
   formatBanglaCurrencyNumber,
   formatBanglaLongDate,
   getContrastForeground,
+  getReceiptImageCandidates,
   getTodayIsoDate,
   hexToRgba,
+  inlineImageFromCandidates,
   isDarkColor,
   numberToBanglaWords,
   parseAmountNumber,
-  resolveReceiptImageSrc,
-  sourceToInlineDataUrl,
+  toAppAssetUrl,
   toBanglaDigits,
 } from '../utils/moneyReceiptUtils';
 
@@ -139,7 +140,7 @@ function createDefaultReceiptData(): MoneyReceiptData {
     phone: '+৮৮০১৯২৩-৮৬৬২৮৩',
     email: '',
     signatoryName: 'রাজীব শাহানী',
-    logoUrl: '/assets/aistudio/Money_Logo_2ba717ea.png',
+    logoUrl: toAppAssetUrl('/assets/aistudio/Money_Logo_2ba717ea.png'),
     logoOffsetX: 0,
     logoOffsetY: 0,
     logoZoom: 100,
@@ -664,10 +665,12 @@ export const MoneyReceiptView: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<string>('অটো-সেভ চালু আছে');
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [mediaErrors, setMediaErrors] = useState<Record<'logo' | 'signature' | 'watermark', boolean>>({
-    logo: false,
-    signature: false,
-    watermark: false,
+  const [mediaAttemptIndex, setMediaAttemptIndex] = useState<
+    Record<'logo' | 'signature' | 'watermark', number>
+  >({
+    logo: 0,
+    signature: 0,
+    watermark: 0,
   });
   const [exportInlineImages, setExportInlineImages] = useState<{
     logo: string;
@@ -710,27 +713,62 @@ export const MoneyReceiptView: React.FC = () => {
     return () => observer.disconnect();
   }, []);
 
-  // Reset image error flag whenever URL changes
+  // Reset candidate attempt index whenever URL changes
   useEffect(() => {
-    setMediaErrors((prev) => ({ ...prev, logo: false }));
+    setMediaAttemptIndex((prev) => ({ ...prev, logo: 0 }));
   }, [data.logoUrl]);
 
   useEffect(() => {
-    setMediaErrors((prev) => ({ ...prev, signature: false }));
+    setMediaAttemptIndex((prev) => ({ ...prev, signature: 0 }));
   }, [data.signatureUrl]);
 
   useEffect(() => {
-    setMediaErrors((prev) => ({ ...prev, watermark: false }));
+    setMediaAttemptIndex((prev) => ({ ...prev, watermark: 0 }));
   }, [data.watermarkUrl]);
+
+  const imageCandidates = useMemo(
+    () => ({
+      logo: getReceiptImageCandidates(data.logoUrl),
+      signature: getReceiptImageCandidates(data.signatureUrl),
+      watermark: getReceiptImageCandidates(data.watermarkUrl),
+    }),
+    [data.logoUrl, data.signatureUrl, data.watermarkUrl]
+  );
 
   const resolvedImages = useMemo(
     () => ({
-      logo: mediaErrors.logo ? '' : resolveReceiptImageSrc(data.logoUrl),
-      signature: mediaErrors.signature ? '' : resolveReceiptImageSrc(data.signatureUrl),
-      watermark: mediaErrors.watermark ? '' : resolveReceiptImageSrc(data.watermarkUrl),
+      logo: imageCandidates.logo[mediaAttemptIndex.logo] || '',
+      signature: imageCandidates.signature[mediaAttemptIndex.signature] || '',
+      watermark: imageCandidates.watermark[mediaAttemptIndex.watermark] || '',
     }),
-    [data.logoUrl, data.signatureUrl, data.watermarkUrl, mediaErrors]
+    [imageCandidates, mediaAttemptIndex]
   );
+
+  const mediaErrors = useMemo(
+    () => ({
+      logo: Boolean(data.logoUrl.trim()) && mediaAttemptIndex.logo >= imageCandidates.logo.length,
+      signature:
+        Boolean(data.signatureUrl.trim()) &&
+        mediaAttemptIndex.signature >= imageCandidates.signature.length,
+      watermark:
+        Boolean(data.watermarkUrl.trim()) &&
+        mediaAttemptIndex.watermark >= imageCandidates.watermark.length,
+    }),
+    [
+      data.logoUrl,
+      data.signatureUrl,
+      data.watermarkUrl,
+      mediaAttemptIndex,
+      imageCandidates,
+    ]
+  );
+
+  const handleImageSlotError = (slot: 'logo' | 'signature' | 'watermark') => {
+    setMediaAttemptIndex((prev) => ({
+      ...prev,
+      [slot]: prev[slot] + 1,
+    }));
+  };
 
   const hasPreviousBillData = useMemo(() => {
     try {
@@ -902,16 +940,14 @@ export const MoneyReceiptView: React.FC = () => {
   };
 
   const captureReceiptPngDataUrl = async (): Promise<string> => {
-    // Inline all resolved images (local or server-proxied Drive/HTTP URLs) before SVG serialization
+    // Inline all resolved images (local or proxied/direct fallback URLs) before SVG serialization
     const [inlineLogo, inlineSignature, inlineWatermark] = await Promise.all([
-      resolvedImages.logo
-        ? sourceToInlineDataUrl(resolvedImages.logo).catch(() => '')
+      data.logoUrl.trim() ? inlineImageFromCandidates(data.logoUrl).catch(() => '') : Promise.resolve(''),
+      data.signatureUrl.trim()
+        ? inlineImageFromCandidates(data.signatureUrl).catch(() => '')
         : Promise.resolve(''),
-      resolvedImages.signature
-        ? sourceToInlineDataUrl(resolvedImages.signature).catch(() => '')
-        : Promise.resolve(''),
-      resolvedImages.watermark
-        ? sourceToInlineDataUrl(resolvedImages.watermark).catch(() => '')
+      data.watermarkUrl.trim()
+        ? inlineImageFromCandidates(data.watermarkUrl).catch(() => '')
         : Promise.resolve(''),
     ]);
 
@@ -1082,7 +1118,7 @@ export const MoneyReceiptView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/assets/aistudio/Money_Logo_2ba717ea.png"
+              src={toAppAssetUrl('/assets/aistudio/Money_Logo_2ba717ea.png')}
               alt="মানি রিসিট লোগো"
               className="w-10 h-10 object-contain shrink-0 rounded-xl bg-white/5 p-1 border border-white/10"
             />
@@ -1994,9 +2030,7 @@ export const MoneyReceiptView: React.FC = () => {
                 resolvedLogoSrc={resolvedImages.logo}
                 resolvedSignatureSrc={resolvedImages.signature}
                 resolvedWatermarkSrc={resolvedImages.watermark}
-                onImageError={(slot) =>
-                  setMediaErrors((prev) => ({ ...prev, [slot]: true }))
-                }
+                onImageError={handleImageSlotError}
               />
             </div>
           </div>

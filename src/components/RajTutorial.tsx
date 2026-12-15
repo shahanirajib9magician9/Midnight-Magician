@@ -265,37 +265,37 @@ const STANDALONE_APP_META: Record<
 > = {
   videos: {
     title: 'Midnight Magician — ভিডিও',
-    logo: '/assets/aistudio/Vedio_Logo_feb912df.png',
+    logo: './assets/aistudio/Vedio_Logo_feb912df.png',
     tab: 'videos',
   },
   books: {
     title: 'Midnight Magician — বই সমগ্র',
-    logo: '/assets/aistudio/Books_05f65e05.png',
+    logo: './assets/aistudio/Books_05f65e05.png',
     tab: 'books',
   },
   khosra: {
     title: 'Midnight Magician — খসড়া নোট',
-    logo: '/assets/aistudio/Khosra_68959f4b.png',
+    logo: './assets/aistudio/Khosra_68959f4b.png',
     tab: 'drafts',
   },
   contacts: {
     title: 'Midnight Magician — যোগাযোগ',
-    logo: '/assets/aistudio/Contact_Logo_8b0339b1.png',
+    logo: './assets/aistudio/Contact_Logo_8b0339b1.png',
     tab: 'contacts',
   },
   gimmick: {
     title: 'Midnight Magician — Gimmick',
-    logo: '/assets/aistudio/Product_Logo_f3347d25.png',
+    logo: './assets/aistudio/Product_Logo_f3347d25.png',
     tab: 'gimmick',
   },
   bill: {
     title: 'বিল (Invoice) জেনারেটর',
-    logo: '/assets/aistudio/Bill_Logo_831f8727.png',
+    logo: './assets/aistudio/Bill_Logo_831f8727.png',
     tab: 'bill',
   },
   receipt: {
     title: 'মানি রিসিট (Money Receipt)',
-    logo: '/assets/aistudio/Money_Logo_2ba717ea.png',
+    logo: './assets/aistudio/Money_Logo_2ba717ea.png',
     tab: 'receipt',
   },
 };
@@ -2613,7 +2613,7 @@ export const RajTutorial: React.FC = () => {
             aria-label={`ভিডিও (${videos.length})`}
           >
             <img
-              src="/assets/aistudio/Vedio_Logo_feb912df.png"
+              src="./assets/aistudio/Vedio_Logo_feb912df.png"
               alt="ভিডিও"
               className="tab-icon-img"
             />
@@ -2626,7 +2626,7 @@ export const RajTutorial: React.FC = () => {
             aria-label={`বই (${books.length})`}
           >
             <img
-              src="/assets/aistudio/Books_05f65e05.png"
+              src="./assets/aistudio/Books_05f65e05.png"
               alt="বই"
               className="tab-icon-img tab-icon-img--large"
             />
@@ -2639,7 +2639,7 @@ export const RajTutorial: React.FC = () => {
             aria-label="Bill"
           >
             <img
-              src="/assets/aistudio/Bill_Logo_831f8727.png"
+              src="./assets/aistudio/Bill_Logo_831f8727.png"
               alt="Bill"
               className="tab-icon-img"
             />
@@ -2652,7 +2652,7 @@ export const RajTutorial: React.FC = () => {
             aria-label="মানি রিসিট"
           >
             <img
-              src="/assets/aistudio/Money_Logo_2ba717ea.png"
+              src="./assets/aistudio/Money_Logo_2ba717ea.png"
               alt="মানি রিসিট"
               className="tab-icon-img"
             />
@@ -2665,7 +2665,7 @@ export const RajTutorial: React.FC = () => {
             aria-label="Gimmick"
           >
             <img
-              src="/assets/aistudio/Product_Logo_f3347d25.png"
+              src="./assets/aistudio/Product_Logo_f3347d25.png"
               alt="Gimmick"
               className="tab-icon-img tab-icon-img--large"
             />

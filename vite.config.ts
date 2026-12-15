@@ -6,6 +6,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -13,7 +14,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png', 'icon.png', 'icon.svg'],
         manifest: {
-          id: '/',
+          id: './',
           name: 'Midnight Magician - Shahani Rajib',
           short_name: 'Midnight',
           description: 'শাহানী রাজীব এর অফিসিয়াল মিডনাইট ম্যাজিশিয়ান ও বই সমগ্র',
@@ -21,23 +22,23 @@ export default defineConfig(() => {
           background_color: '#0d0d17',
           display: 'standalone',
           orientation: 'portrait',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -48,6 +49,9 @@ export default defineConfig(() => {
           enabled: false,
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globIgnores: [
             '**/assets/GimmickPage-*.js',
@@ -62,10 +66,11 @@ export default defineConfig(() => {
           runtimeCaching: [
             {
               urlPattern: ({ sameOrigin, request }) => sameOrigin && request.destination === 'script',
-              handler: 'CacheFirst',
+              handler: 'NetworkFirst',
               options: {
                 cacheName: 'optional-scripts',
-                expiration: { maxEntries: 40, maxAgeSeconds: 30 * 24 * 60 * 60 },
+                networkTimeoutSeconds: 4,
+                expiration: { maxEntries: 40, maxAgeSeconds: 7 * 24 * 60 * 60 },
               },
             },
           ],
