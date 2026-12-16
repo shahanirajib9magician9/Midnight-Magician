@@ -7,7 +7,7 @@ export const APP_INFO = {
   badge: 'পলিম্যাথ •',
   logoUrl: 'https://lh3.googleusercontent.com/d/1jqU1ivOslQkqB2YZDhuxRkW8kQOyWPd5',
   profileImageUrl: 'https://lh3.googleusercontent.com/d/1irw9uvny7oC5LgZCCDxqMG9f5zB0e6d3',
-  mainSiteUrl: 'https://sites.google.com/view/shahani9/home',
+  mainSiteUrl: 'https://shahani-rajib.vercel.app/',
   marqueeText: '...শাহানী রাজীব... কবি • পলিম্যাথ • রুবিক্স কিউব বিশেষজ্ঞ • ম্যাজিশিয়ান • দাবাড়ু • সংগ্রাহক',
 };
 
@@ -174,53 +174,6 @@ export const CERTIFICATE_PAGE_CONFIG = {
 };
 
 export const BOOKS: Book[] = [
-  {
-    id: 'midnight_magician_rajib',
-    key: 'b_mm',
-    title: 'Midnight Magician By শাহানী রাজীব',
-    englishTitle: 'Midnight Magician by Shahani Rajib',
-    category: 'Tutorials',
-    coverImage: '/assets/aistudio/Front_Side_dccf32d6.png',
-    url: '/assets/aistudio/Midnight_Magician_By_Shahani_Rajib_78028e2e.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
-    poems: []
-  },
-  {
-    id: 'telepathic_sketchbook_rajib',
-    key: 'b_ts',
-    title: 'Telepathic SketchBook By শাহানী রাজীব',
-    englishTitle: 'Telepathic SketchBook by Shahani Rajib',
-    category: 'Tutorials',
-    coverImage: '/assets/aistudio/Telepathic_Front_Cover_7f6d59ac.jpg',
-    url: '/assets/aistudio/Telepathic_SketchBook_merged_90dc97ab.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
-    poems: []
-  },
-  {
-    id: 'pi_test_rajib',
-    key: 'b_pi',
-    title: 'পাই টেস্ট By শাহানী রাজীব',
-    englishTitle: 'Pi Test by Shahani Rajib',
-    category: 'Mathematics',
-    url: '/assets/aistudio/Pi_Test_without_Cover_03d24ca1.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'শাহানী রাজীব রচিত গণিত ও ম্যাজিক ভিত্তিক বিশেষ গবেষণাধর্মী ই-বুক।',
-    poems: []
-  },
-  {
-    id: '52_amazing_card_tricks',
-    key: 'b_52',
-    title: '52 Amazing Card Tricks By W.F. Steele',
-    englishTitle: '52 Amazing Card Tricks',
-    category: 'Tutorials',
-    coverImage: '/assets/aistudio/Front_Side_dccf32d6.png',
-    url: '/assets/aistudio/52_amazing_card_tricks_ef84c1e9.pdf',
-    folder: 'ম্যাজিক বই',
-    description: 'ক্লাসিক কার্ড ম্যাজিক ট্রিকস ও টেকনিকের জনপ্রিয় গাইড বই।',
-    poems: []
-  },
   {
     id: 'book-1',
     key: 'b1',

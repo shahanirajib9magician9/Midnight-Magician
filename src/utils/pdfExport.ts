@@ -1,4 +1,5 @@
-// Shared lazy PDF/canvas capture helper using html2canvas + jspdf (avoids monolithic html2pdf bundle)
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
 
 export async function captureElementCanvas(
   el: HTMLElement,
@@ -17,9 +18,6 @@ export async function captureElementCanvas(
       // ignore font readiness failure
     }
   }
-
-  // @ts-ignore - html2canvas is resolved from node_modules
-  const { default: html2canvas } = await import('html2canvas');
 
   return await html2canvas(el, {
     scale: options.scale ?? 2,
@@ -53,7 +51,6 @@ export async function saveElementAsA4Pdf(
     scale?: number;
   }
 ): Promise<void> {
-  const { jsPDF } = await import('jspdf');
   const margin = options.marginMm ?? 10;
   const pageW = 210;
   const pageH = 297;

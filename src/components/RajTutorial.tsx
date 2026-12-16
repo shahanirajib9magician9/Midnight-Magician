@@ -44,18 +44,15 @@ import {
 import { SafeImage } from './SafeImage';
 import './RSPlayer.css';
 
-const KhosraNotepad = React.lazy(() =>
-  import('./KhosraNotepad').then((m) => ({ default: m.KhosraNotepad }))
-);
-const KhosraMoneyReceiptView = React.lazy(() =>
-  import('./MoneyReceiptView').then((m) => ({ default: m.MoneyReceiptView }))
-);
-const MagicBillBuilder = React.lazy(() =>
-  import('./MagicBillBuilder').then((m) => ({ default: m.MagicBillBuilder }))
-);
-const GimmickPage = React.lazy(() =>
-  import('./GimmickPage').then((m) => ({ default: m.GimmickPage }))
-);
+import { KhosraNotepad } from './KhosraNotepad';
+import { MoneyReceiptView as KhosraMoneyReceiptView } from './MoneyReceiptView';
+import { MagicBillBuilder } from './MagicBillBuilder';
+import { GimmickPage, GimmickProduct } from './GimmickPage';
+import { HomeShowcaseView } from './HomeShowcaseView';
+import { PortfolioView } from './PortfolioView';
+import { BusinessProposalView } from './BusinessProposalView';
+import { BudgetProposalView } from './BudgetProposalView';
+import { SiteTextManager, SiteTextRule } from './SiteTextManager';
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -73,6 +70,7 @@ export interface FolderItem {
   name: string;
   description?: string;
   createdAt?: string;
+  hiddenForUsers?: boolean;
 }
 
 export interface TutorialBook {
@@ -115,7 +113,7 @@ const initialDefaultContacts: MagicianContact[] = [
     email: 'rajibshahani9@gmail.com',
     facebook: 'https://www.facebook.com/shahani.rajib/',
     youtube: 'https://www.youtube.com/channel/UCgCBzrKC1BvLB5NxVSXw_kA',
-    website: 'https://sites.google.com/view/shahani9/home',
+    website: 'https://shahani-rajib.vercel.app/',
     otherInfo: 'প্রখ্যাত ম্যাজিসিয়ান, মেন্টালিস্ট ও লেখক।',
     createdAt: '২০২৬-১১-০৫',
   },
@@ -133,7 +131,7 @@ const initialDefaultContacts: MagicianContact[] = [
   },
 ];
 
-const OWNER_EMAIL = 'rajib.matador@gmail.com';
+const OWNER_EMAIL = 'shahanirajib9@gmail.com';
 
 const initialDefaultVideos: TutorialVideo[] = [
   { id: 'TDK_gm1Flyk', name: 'ব্যাগ', youtubeId: 'TDK_gm1Flyk', folder: 'শাহানী রাজীব' },
@@ -144,44 +142,33 @@ const initialDefaultFolders: FolderItem[] = [
   { id: 'শাহানী_রাজীব', name: 'শাহানী রাজীব', description: 'শাহানী রাজীব এর বিশেষ উপস্থাপনা ও টিউটোরিয়াল' },
 ];
 
-const initialDefaultBooks: TutorialBook[] = [
-  {
-    id: 'midnight_magician_rajib',
-    name: 'Midnight Magician',
-    author: 'শাহানী রাজীব',
-    url: '/assets/aistudio/Midnight_Magician_By_Shahani_Rajib_78028e2e.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
-    createdAt: '২০২৬-১১-০৫',
-  },
-  {
-    id: 'telepathic_sketchbook_rajib',
-    name: 'Telepathic SketchBook',
-    author: 'শাহানী রাজীব',
-    url: '/assets/aistudio/Telepathic_SketchBook_merged_90dc97ab.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।',
-    createdAt: '২০২৬-১১-০৫',
-  },
-  {
-    id: 'pi_test_rajib',
-    name: 'পাই টেস্ট',
-    author: 'শাহানী রাজীব',
-    url: '/assets/aistudio/Pi_Test_without_Cover_03d24ca1.pdf',
-    folder: 'শাহানী রাজীব',
-    description: 'শাহানী রাজীব রচিত গণিত ও ম্যাজিক ভিত্তিক বিশেষ গবেষণাধর্মী ই-বুক।',
-    createdAt: '২০২৬-১১-০৫',
-  },
-  {
-    id: '52_amazing_card_tricks',
-    name: '52 Amazing Card Tricks',
-    author: 'W.F. Steele',
-    url: '/assets/aistudio/52_amazing_card_tricks_ef84c1e9.pdf',
-    folder: 'ম্যাজিক বই',
-    description: 'ক্লাসিক কার্ড ম্যাজিক ট্রিকস ও টেকনিকের জনপ্রিয় গাইড বই।',
-    createdAt: '২০২৬-11-05',
-  },
-];
+const REMOVED_BOOK_IDS = new Set([
+  'midnight_magician_rajib',
+  'telepathic_sketchbook_rajib',
+  'pi_test_rajib',
+  '52_amazing_card_tricks',
+]);
+
+const REMOVED_BOOK_URLS = new Set([
+  '/assets/aistudio/Midnight_Magician_By_Shahani_Rajib_78028e2e.pdf',
+  '/assets/aistudio/Telepathic_SketchBook_merged_90dc97ab.pdf',
+  '/assets/aistudio/Pi_Test_without_Cover_03d24ca1.pdf',
+  '/assets/aistudio/52_amazing_card_tricks_ef84c1e9.pdf',
+]);
+
+function isRemovedBook(book: { id?: string; name?: string; author?: string; url?: string }): boolean {
+  if (book.id && REMOVED_BOOK_IDS.has(book.id)) return true;
+  if (book.url && REMOVED_BOOK_URLS.has(book.url)) return true;
+  const name = (book.name || '').trim().toLowerCase();
+  const author = (book.author || '').trim().toLowerCase();
+  if (name === '52 amazing card tricks' && (!author || author.includes('w.f. steele'))) return true;
+  if (name === 'midnight magician' && (!author || author.includes('শাহানী রাজীব'))) return true;
+  if (name === 'পাই টেস্ট' && (!author || author.includes('শাহানী রাজীব'))) return true;
+  if (name === 'telepathic sketchbook' && (!author || author.includes('শাহানী রাজীব'))) return true;
+  return false;
+}
+
+const initialDefaultBooks: TutorialBook[] = [];
 
 const initialDefaultBookFolders: FolderItem[] = [
   {
@@ -196,59 +183,66 @@ const initialDefaultBookFolders: FolderItem[] = [
   },
 ];
 
-const SOCIAL_ITEMS = [
+const SOCIAL_ITEMS: Array<{
+  name: string;
+  icon: string;
+  url: string;
+}> = [
   {
     name: 'Facebook',
     icon: 'fa-brands fa-facebook-f',
     url: 'https://www.facebook.com/shahani.rajib/',
-    color: 'hover:text-[#1877f2] hover:border-[#1877f2]/50',
   },
   {
     name: 'YouTube',
     icon: 'fa-brands fa-youtube',
     url: 'https://www.youtube.com/channel/UCgCBzrKC1BvLB5NxVSXw_kA',
-    color: 'hover:text-[#ff0000] hover:border-[#ff0000]/50',
   },
   {
     name: 'LinkedIn',
     icon: 'fa-brands fa-linkedin-in',
     url: 'http://www.linkedin.com/in/rajib-shahani-131088',
-    color: 'hover:text-[#0a66c2] hover:border-[#0a66c2]/50',
   },
   {
     name: 'WhatsApp',
     icon: 'fa-brands fa-whatsapp',
     url: 'https://chatwith.io/s/raj-5',
-    color: 'hover:text-[#25d366] hover:border-[#25d366]/50',
   },
   {
     name: 'Instagram',
     icon: 'fa-brands fa-instagram',
     url: 'https://www.instagram.com/shahani_rajib/',
-    color: 'hover:text-[#e4405f] hover:border-[#e4405f]/50',
   },
   {
     name: 'Twitter (X)',
-    icon: 'fa-brands fa-twitter',
+    icon: 'fa-brands fa-x-twitter',
     url: 'https://twitter.com/RajibShahani9',
-    color: 'hover:text-white hover:border-white/50',
   },
   {
     name: 'Website',
     icon: 'fa-solid fa-globe',
-    url: 'https://sites.google.com/view/shahani9/home',
-    color: 'hover:text-[#00d2ff] hover:border-[#00d2ff]/50',
+    url: 'https://shahani-rajib.vercel.app/',
   },
   {
     name: 'Email',
     icon: 'fa-solid fa-envelope',
     url: 'mailto:rajibshahani9@gmail.com',
-    color: 'hover:text-[#ea4335] hover:border-[#ea4335]/50',
   },
 ];
 
 type AuthRole = 'none' | 'main_admin' | 'co_admin';
-type ActiveTab = 'videos' | 'books' | 'bill' | 'receipt' | 'drafts' | 'contacts' | 'gimmick';
+type ActiveTab =
+  | 'home'
+  | 'videos'
+  | 'books'
+  | 'bill'
+  | 'receipt'
+  | 'drafts'
+  | 'contacts'
+  | 'gimmick'
+  | 'portfolio'
+  | 'business'
+  | 'budget';
 type StandaloneApp =
   | null
   | 'videos'
@@ -257,7 +251,10 @@ type StandaloneApp =
   | 'contacts'
   | 'gimmick'
   | 'bill'
-  | 'receipt';
+  | 'receipt'
+  | 'portfolio'
+  | 'business'
+  | 'budget';
 
 const STANDALONE_APP_META: Record<
   Exclude<StandaloneApp, null>,
@@ -265,12 +262,12 @@ const STANDALONE_APP_META: Record<
 > = {
   videos: {
     title: 'Midnight Magician — ভিডিও',
-    logo: './assets/aistudio/Vedio_Logo_feb912df.png',
+    logo: '/assets/aistudio/veeeeeeeeeeeee_67242494.png',
     tab: 'videos',
   },
   books: {
     title: 'Midnight Magician — বই সমগ্র',
-    logo: './assets/aistudio/Books_05f65e05.png',
+    logo: '/assets/aistudio/Booooooooooooo_cd018c22.png',
     tab: 'books',
   },
   khosra: {
@@ -285,7 +282,7 @@ const STANDALONE_APP_META: Record<
   },
   gimmick: {
     title: 'Midnight Magician — Gimmick',
-    logo: './assets/aistudio/Product_Logo_f3347d25.png',
+    logo: '/assets/aistudio/000000000000000000_85074fd3.png',
     tab: 'gimmick',
   },
   bill: {
@@ -297,6 +294,21 @@ const STANDALONE_APP_META: Record<
     title: 'মানি রিসিট (Money Receipt)',
     logo: './assets/aistudio/Money_Logo_2ba717ea.png',
     tab: 'receipt',
+  },
+  portfolio: {
+    title: 'Midnight Magician — পোর্টফোলিও',
+    logo: './assets/aistudio/Portf_c24ea21d.png',
+    tab: 'portfolio',
+  },
+  business: {
+    title: 'Midnight Magician — বিজনেস প্রোপোজাল',
+    logo: './assets/aistudio/Business_Proposal_dcf72ec7.png',
+    tab: 'business',
+  },
+  budget: {
+    title: 'Midnight Magician — বাজেট প্রোপোজাল',
+    logo: './assets/aistudio/Budget_Proposal_81e62bc8.png',
+    tab: 'budget',
   },
 };
 
@@ -315,6 +327,9 @@ const getInitialStandaloneApp = (): StandaloneApp => {
     if (target === 'gimmick') return 'gimmick';
     if (target === 'bill') return 'bill';
     if (target === 'receipt' || target === 'money-receipt') return 'receipt';
+    if (target === 'portfolio') return 'portfolio';
+    if (target === 'business' || target === 'business-proposal') return 'business';
+    if (target === 'budget' || target === 'budget-proposal') return 'budget';
   } catch {
     // ignore
   }
@@ -324,7 +339,7 @@ const getInitialStandaloneApp = (): StandaloneApp => {
 export const RajTutorial: React.FC = () => {
   const [standaloneApp] = useState<StandaloneApp>(() => getInitialStandaloneApp());
 
-  // Main Tab State (Videos vs Books vs Bill vs Money Receipt vs Contacts vs Gimmick)
+  // Main Tab State (Home default unless ?tab= or ?app= specified)
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     const initialStandalone = getInitialStandaloneApp();
     if (initialStandalone) {
@@ -333,28 +348,73 @@ export const RajTutorial: React.FC = () => {
     try {
       const params = new URLSearchParams(window.location.search);
       const t = (params.get('tab') || '').toLowerCase();
+      if (t === 'videos' || t === 'video') return 'videos';
       if (t === 'bill') return 'bill';
       if (t === 'receipt' || t === 'money-receipt') return 'receipt';
       if (t === 'khosra' || t === 'drafts') return 'drafts';
       if (t === 'books') return 'books';
       if (t === 'contacts') return 'contacts';
       if (t === 'gimmick') return 'gimmick';
+      if (t === 'portfolio') return 'portfolio';
+      if (t === 'business' || t === 'business-proposal') return 'business';
+      if (t === 'budget' || t === 'budget-proposal') return 'budget';
     } catch {
       // ignore
     }
-    return 'videos';
+    return 'home';
   });
   const [gimmickAddSignal, setGimmickAddSignal] = useState(0);
+  const [isUserPreviewMode, setIsUserPreviewMode] = useState(false);
+  const playerScopeRef = useRef<HTMLDivElement | null>(null);
+  const [siteTextRules, setSiteTextRules] = useState<SiteTextRule[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_site_text_rules_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [isSiteTextEditMode, setIsSiteTextEditMode] = useState(false);
+  const [isSiteTextModalOpen, setIsSiteTextModalOpen] = useState(false);
+  const [serverGimmicks, setServerGimmicks] = useState<GimmickProduct[] | null>(null);
 
   useEffect(() => {
     if (standaloneApp) {
       document.title = STANDALONE_APP_META[standaloneApp].title;
+      return;
     }
-  }, [standaloneApp]);
+    try {
+      const nextUrl = new URL(window.location.href);
+      if (activeTab === 'home') {
+        nextUrl.searchParams.delete('tab');
+      } else {
+        nextUrl.searchParams.set('tab', activeTab);
+      }
+      window.history.replaceState(null, '', nextUrl.toString());
+    } catch {
+      // ignore
+    }
+  }, [standaloneApp, activeTab]);
 
-  // Authentication Role State
+  // Authentication Role State (token held strictly in React memory)
   const [authRole, setAuthRole] = useState<AuthRole>('none');
   const [loggedInEmail, setLoggedInEmail] = useState('');
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const adminTokenRef = useRef<string | null>(null);
+  adminTokenRef.current = adminToken;
+  const [adminStatus, setAdminStatus] = useState<{
+    adminEmail: string;
+    needsSetup: boolean;
+    envConfigured: boolean;
+  }>({
+    adminEmail: OWNER_EMAIL,
+    needsSetup: false,
+    envConfigured: false,
+  });
 
   // Header Dropdown Menu State
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
@@ -363,13 +423,16 @@ export const RajTutorial: React.FC = () => {
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [loginEmail, setLoginEmail] = useState(OWNER_EMAIL);
   const [loginPassword, setLoginPassword] = useState('');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
   // Co-Admin Management Modal States (Main Admin Only)
   const [isCoAdminModalOpen, setIsCoAdminModalOpen] = useState(false);
   const [coAdmins, setCoAdmins] = useState<CoAdminItem[]>([]);
   const [newCoAdminEmail, setNewCoAdminEmail] = useState('');
+  const [newCoAdminPassword, setNewCoAdminPassword] = useState('');
   const [newCoAdminNote, setNewCoAdminNote] = useState('');
   const [coAdminFormError, setCoAdminFormError] = useState('');
 
@@ -417,8 +480,6 @@ export const RajTutorial: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentFilter, setCurrentFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [isShuffle, setIsShuffle] = useState(false);
-  const [repeatMode, setRepeatMode] = useState<'normal' | 'repeat-all' | 'repeat-one'>('normal');
 
   // Video Modals
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
@@ -458,10 +519,18 @@ export const RajTutorial: React.FC = () => {
       const saved = localStorage.getItem('raj_tutorial_books_v3');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((b: TutorialBook) =>
-            b.folder === 'শাহানী রাজীব' ? { ...b, folder: 'ম্যাজিক বই' } : b
-          );
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed
+            .filter((b: TutorialBook) => !isRemovedBook(b))
+            .map((b: TutorialBook) =>
+              b.folder === 'শাহানী রাজীব' ? { ...b, folder: 'ম্যাজিক বই' } : b
+            );
+          try {
+            localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(cleaned));
+          } catch {
+            // ignore
+          }
+          return cleaned;
         }
       }
     } catch {
@@ -619,6 +688,7 @@ export const RajTutorial: React.FC = () => {
     const unsubscribe = onSnapshot(
       q,
       async (snapshot) => {
+        if (serverCatalogLocksRef.current.contacts) return;
         if (!snapshot.empty) {
           const list: MagicianContact[] = [];
           snapshot.forEach((docSnap) => {
@@ -645,7 +715,7 @@ export const RajTutorial: React.FC = () => {
           } catch {
             // ignore
           }
-        } else {
+        } else if (adminAuth.currentUser) {
           try {
             for (const c of initialDefaultContacts) {
               await setDoc(doc(db, 'contacts', c.id), {
@@ -940,8 +1010,12 @@ export const RajTutorial: React.FC = () => {
       createdAt: new Date().toLocaleDateString('bn-BD'),
     };
 
-    // Instant optimistic UI update
-    setContacts((prev) => [newContact, ...prev]);
+    // Save to server store & localStorage (and Firestore if Firebase Admin signed in)
+    setContacts((prev) => {
+      const next = [newContact, ...prev];
+      void syncCatalogCollection('contacts', next, 'raj_tutorial_contacts_v1');
+      return next;
+    });
     setSelectedContactId(docId);
     setIsAddContactModalOpen(false);
     setIsPhonePickerOpen(null);
@@ -957,21 +1031,22 @@ export const RajTutorial: React.FC = () => {
     setNewContactWebsite('');
     setNewContactOtherInfo('');
 
-    // Async write to Firestore
-    try {
-      await setDoc(doc(db, 'contacts', docId), {
-        name: newContact.name,
-        photo: newContact.photo,
-        phone: newContact.phone,
-        email: newContact.email,
-        facebook: newContact.facebook,
-        youtube: newContact.youtube,
-        website: newContact.website,
-        otherInfo: newContact.otherInfo,
-        createdAt: newContact.createdAt,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'contacts');
+    if (adminAuth.currentUser) {
+      try {
+        await setDoc(doc(db, 'contacts', docId), {
+          name: newContact.name,
+          photo: newContact.photo,
+          phone: newContact.phone,
+          email: newContact.email,
+          facebook: newContact.facebook,
+          youtube: newContact.youtube,
+          website: newContact.website,
+          otherInfo: newContact.otherInfo,
+          createdAt: newContact.createdAt,
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, 'contacts');
+      }
     }
   };
 
@@ -1001,42 +1076,44 @@ export const RajTutorial: React.FC = () => {
     const photo = getFacebookAvatar(fb, editContactPhoto.trim());
 
     try {
-      await setDoc(
-        doc(db, 'contacts', editContactId),
-        {
-          name,
-          photo,
-          phone: editContactPhone.trim(),
-          email: editContactEmail.trim(),
-          facebook: fb,
-          youtube: editContactYoutube.trim(),
-          website: editContactWebsite.trim(),
-          otherInfo: editContactOtherInfo.trim(),
-        },
-        { merge: true }
+      const nextContacts = contacts.map((item) =>
+        item.id === editContactId
+          ? {
+              ...item,
+              name,
+              photo,
+              phone: editContactPhone.trim(),
+              email: editContactEmail.trim(),
+              facebook: fb,
+              youtube: editContactYoutube.trim(),
+              website: editContactWebsite.trim(),
+              otherInfo: editContactOtherInfo.trim(),
+            }
+          : item
       );
+      await syncCatalogCollection('contacts', nextContacts, 'raj_tutorial_contacts_v1');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'contacts', editContactId),
+          {
+            name,
+            photo,
+            phone: editContactPhone.trim(),
+            email: editContactEmail.trim(),
+            facebook: fb,
+            youtube: editContactYoutube.trim(),
+            website: editContactWebsite.trim(),
+            otherInfo: editContactOtherInfo.trim(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
 
-      setContacts((prev) =>
-        prev.map((item) =>
-          item.id === editContactId
-            ? {
-                ...item,
-                name,
-                photo,
-                phone: editContactPhone.trim(),
-                email: editContactEmail.trim(),
-                facebook: fb,
-                youtube: editContactYoutube.trim(),
-                website: editContactWebsite.trim(),
-                otherInfo: editContactOtherInfo.trim(),
-              }
-            : item
-        )
-      );
+      setContacts(nextContacts);
       setIsEditContactModalOpen(false);
       showToast('কন্টাক্ট তথ্য আপডেট হয়েছে!');
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `contacts/${editContactId}`);
+    } catch {
+      showToast('কন্টাক্ট তথ্য আপডেট করতে সমস্যা হয়েছে।');
     }
   };
 
@@ -1050,15 +1127,18 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'contacts', c.id));
-          setContacts((prev) => prev.filter((item) => item.id !== c.id));
+          const nextContacts = contacts.filter((item) => item.id !== c.id);
+          await syncCatalogCollection('contacts', nextContacts, 'raj_tutorial_contacts_v1');
+          if (adminAuth.currentUser) {
+            await deleteDoc(doc(db, 'contacts', c.id)).catch(() => {});
+          }
+          setContacts(nextContacts);
           if (activeCardContactId === c.id) {
             setActiveCardContactId(null);
           }
           showToast('কন্টাক্ট মুছে ফেলা হয়েছে।');
-        } catch (error) {
+        } catch {
           showToast('কন্টাক্ট মুছে ফেলতে সমস্যা হয়েছে।');
-          handleFirestoreError(error, OperationType.DELETE, `contacts/${c.id}`);
         }
       },
     });
@@ -1114,6 +1194,150 @@ export const RajTutorial: React.FC = () => {
   const isMainAdmin = authRole === 'main_admin';
   const isCoAdmin = authRole === 'co_admin';
   const hasAdminPrivilege = isMainAdmin || isCoAdmin;
+  const effectiveAdminPrivilege = hasAdminPrivilege && !isUserPreviewMode;
+  const effectiveMainAdmin = isMainAdmin && !isUserPreviewMode;
+
+  useEffect(() => {
+    if (!hasAdminPrivilege) {
+      setIsUserPreviewMode(false);
+      setIsSiteTextEditMode(false);
+      setIsSiteTextModalOpen(false);
+    }
+  }, [hasAdminPrivilege]);
+
+  const serverCatalogLocksRef = useRef<{
+    videos: boolean;
+    folders: boolean;
+    books: boolean;
+    book_folders: boolean;
+    contacts: boolean;
+    gimmicks: boolean;
+    site_texts: boolean;
+  }>({
+    videos: false,
+    folders: false,
+    books: false,
+    book_folders: false,
+    contacts: false,
+    gimmicks: false,
+    site_texts: false,
+  });
+
+  const syncCatalogCollection = async (
+    collectionName: 'videos' | 'folders' | 'books' | 'book_folders' | 'contacts' | 'gimmicks' | 'site_texts',
+    items: unknown[],
+    localStorageKey: string
+  ) => {
+    serverCatalogLocksRef.current[collectionName] = true;
+    try {
+      localStorage.setItem(localStorageKey, JSON.stringify(items));
+    } catch {
+      // ignore
+    }
+    const token = adminTokenRef.current;
+    if (!token) return;
+    const res = await fetch(`/api/catalog/${collectionName}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ items }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error || 'সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে।');
+    }
+  };
+
+  const refreshAdminStatus = async () => {
+    try {
+      const res = await fetch('/api/admin/status', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setAdminStatus({
+          adminEmail: data.adminEmail || OWNER_EMAIL,
+          needsSetup: Boolean(data.needsSetup),
+          envConfigured: Boolean(data.envConfigured),
+        });
+        if (data.adminEmail && !loginEmail) {
+          setLoginEmail(data.adminEmail);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void refreshAdminStatus();
+    fetch('/api/catalog', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const cat = data?.catalog;
+        if (!cat) return;
+        if (Array.isArray(cat.videos)) {
+          serverCatalogLocksRef.current.videos = true;
+          setVideos(cat.videos);
+          try {
+            localStorage.setItem('raj_tutorial_videos', JSON.stringify(cat.videos));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.folders)) {
+          serverCatalogLocksRef.current.folders = true;
+          setFolders(cat.folders);
+          try {
+            localStorage.setItem('raj_tutorial_folders_v2', JSON.stringify(cat.folders));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.books)) {
+          serverCatalogLocksRef.current.books = true;
+          const cleanedBooks = (cat.books as TutorialBook[]).filter((b) => !isRemovedBook(b));
+          setBooks(cleanedBooks);
+          try {
+            localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(cleanedBooks));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.book_folders)) {
+          serverCatalogLocksRef.current.book_folders = true;
+          setBookFolders(cat.book_folders);
+          try {
+            localStorage.setItem('raj_tutorial_book_folders_v3', JSON.stringify(cat.book_folders));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.contacts)) {
+          serverCatalogLocksRef.current.contacts = true;
+          setContacts(cat.contacts);
+          try {
+            localStorage.setItem('raj_tutorial_contacts_v1', JSON.stringify(cat.contacts));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.gimmicks)) {
+          serverCatalogLocksRef.current.gimmicks = true;
+          setServerGimmicks(cat.gimmicks as GimmickProduct[]);
+        }
+        if (Array.isArray(cat.site_texts)) {
+          serverCatalogLocksRef.current.site_texts = true;
+          setSiteTextRules(cat.site_texts as SiteTextRule[]);
+          try {
+            localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(cat.site_texts));
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1122,10 +1346,10 @@ export const RajTutorial: React.FC = () => {
     }, 3200);
   };
 
-  // Test Firestore Connection on boot & run one-time admin cleanup if not yet marked done
+  // Test Firestore Connection on boot & run one-time admin cleanup if Firebase admin active
   useEffect(() => {
     testConnection();
-    if (!isMainAdmin) return;
+    if (!isMainAdmin || !adminAuth.currentUser) return;
     try {
       if (localStorage.getItem('raj_unwanted_cleanup_v1') === 'done') return;
     } catch {
@@ -1183,6 +1407,7 @@ export const RajTutorial: React.FC = () => {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (serverCatalogLocksRef.current.videos) return;
         if (!snapshot.empty) {
           const list: TutorialVideo[] = [];
           snapshot.forEach((docSnap) => {
@@ -1235,6 +1460,7 @@ export const RajTutorial: React.FC = () => {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (serverCatalogLocksRef.current.folders) return;
         if (!snapshot.empty) {
           const fList: FolderItem[] = [];
           snapshot.forEach((docSnap) => {
@@ -1244,6 +1470,7 @@ export const RajTutorial: React.FC = () => {
                 id: docSnap.id,
                 name: data.name,
                 description: data.description || '',
+                hiddenForUsers: Boolean(data.hiddenForUsers),
               });
             }
           });
@@ -1269,12 +1496,13 @@ export const RajTutorial: React.FC = () => {
     const unsubscribe = onSnapshot(
       q,
       async (snapshot) => {
+        if (serverCatalogLocksRef.current.books) return;
         if (!snapshot.empty) {
           const bList: TutorialBook[] = [];
           snapshot.forEach((docSnap) => {
             const data = docSnap.data();
             const safeFolder = data.folder === 'শাহানী রাজীব' ? 'ম্যাজিক বই' : (data.folder || 'সাধারণ');
-            bList.push({
+            const candidate: TutorialBook = {
               id: docSnap.id,
               name: data.name || 'বই',
               author: data.author || '',
@@ -1283,7 +1511,10 @@ export const RajTutorial: React.FC = () => {
               folder: safeFolder,
               description: data.description || '',
               createdAt: data.createdAt || '',
-            });
+            };
+            if (!isRemovedBook(candidate)) {
+              bList.push(candidate);
+            }
           });
           setBooks(bList);
           try {
@@ -1291,7 +1522,7 @@ export const RajTutorial: React.FC = () => {
           } catch {
             // ignore
           }
-        } else {
+        } else if (adminAuth.currentUser) {
           // Auto-seed books to Firestore if collection is empty
           try {
             for (const b of initialDefaultBooks) {
@@ -1324,6 +1555,7 @@ export const RajTutorial: React.FC = () => {
     const unsubscribe = onSnapshot(
       q,
       async (snapshot) => {
+        if (serverCatalogLocksRef.current.book_folders) return;
         if (!snapshot.empty) {
           const bfList: FolderItem[] = [];
           snapshot.forEach((docSnap) => {
@@ -1347,7 +1579,7 @@ export const RajTutorial: React.FC = () => {
           } catch {
             // ignore
           }
-        } else {
+        } else if (adminAuth.currentUser) {
           // Auto-seed book folders if empty
           try {
             for (const bf of initialDefaultBookFolders) {
@@ -1372,6 +1604,7 @@ export const RajTutorial: React.FC = () => {
     if (!adminAuthConfigured) return;
     let stopMembership: (() => void) | undefined;
     const unsubscribe = onAuthStateChanged(adminAuth, (user) => {
+      if (adminTokenRef.current) return;
       stopMembership?.();
       setAuthRole('none');
       setLoggedInEmail('');
@@ -1401,6 +1634,20 @@ export const RajTutorial: React.FC = () => {
       setCoAdmins([]);
       return;
     }
+    if (adminToken) {
+      fetch('/api/admin/co-admins', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        cache: 'no-store',
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.coAdmins)) {
+            setCoAdmins(data.coAdmins);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
     return onSnapshot(collection(db, 'admin_access'), (snapshot) => {
       setCoAdmins(snapshot.docs.map((entry) => ({
         id: entry.id,
@@ -1409,11 +1656,11 @@ export const RajTutorial: React.FC = () => {
         createdAt: entry.data().createdAt || '',
       })));
     }, (error) => handleFirestoreError(error, OperationType.GET, 'admin_access'));
-  }, [isMainAdmin]);
+  }, [isMainAdmin, adminToken]);
 
-  // Seed default items ONLY when Firestore collections are empty
+  // Seed default items ONLY when Firestore Admin is signed in & collections are empty
   useEffect(() => {
-    if (!isMainAdmin) return;
+    if (!isMainAdmin || !adminAuth.currentUser) return;
     const seedIfNeeded = async () => {
       try {
         const vRef = collection(db, 'videos');
@@ -1462,6 +1709,16 @@ export const RajTutorial: React.FC = () => {
     seedIfNeeded();
   }, [isMainAdmin]);
 
+  const hiddenFolderNamesSet = useMemo(() => {
+    const s = new Set<string>();
+    folders.forEach((f) => {
+      if (f.hiddenForUsers && f.name) {
+        s.add(f.name);
+      }
+    });
+    return s;
+  }, [folders]);
+
   // Folder names lists
   const allVideoFolders = useMemo(() => {
     const set = new Set<string>();
@@ -1473,6 +1730,16 @@ export const RajTutorial: React.FC = () => {
     });
     return Array.from(set);
   }, [videos, folders]);
+
+  const visibleVideoFolders = useMemo(() => {
+    if (effectiveAdminPrivilege) return allVideoFolders;
+    return allVideoFolders.filter((name) => !hiddenFolderNamesSet.has(name));
+  }, [allVideoFolders, effectiveAdminPrivilege, hiddenFolderNamesSet]);
+
+  const visibleVideos = useMemo(() => {
+    if (effectiveAdminPrivilege) return videos;
+    return videos.filter((v) => !hiddenFolderNamesSet.has(v.folder || 'সাধারণ'));
+  }, [videos, effectiveAdminPrivilege, hiddenFolderNamesSet]);
 
   const allBookFolders = useMemo(() => {
     const set = new Set<string>();
@@ -1510,89 +1777,124 @@ export const RajTutorial: React.FC = () => {
     return driveId ? `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000` : '';
   };
 
-  const currentTrack = videos[currentIndex] || null;
+  const currentTrack = useMemo(() => {
+    const candidate = videos[currentIndex] || null;
+    if (!effectiveAdminPrivilege && candidate && hiddenFolderNamesSet.has(candidate.folder || 'সাধারণ')) {
+      return visibleVideos[0] || null;
+    }
+    return candidate;
+  }, [videos, currentIndex, effectiveAdminPrivilege, hiddenFolderNamesSet, visibleVideos]);
+
+  useEffect(() => {
+    if (!effectiveAdminPrivilege && currentFilter !== 'all' && hiddenFolderNamesSet.has(currentFilter)) {
+      setCurrentFilter('all');
+    }
+  }, [effectiveAdminPrivilege, currentFilter, hiddenFolderNamesSet]);
+
   useEffect(() => {
     currentVideoIdRef.current = currentTrack?.id || null;
   }, [currentTrack?.id]);
   const currentBook = books[currentBookIndex] || null;
 
-  // Video controls
-  const handlePlayPause = () => {
-    if (!currentTrack) return;
-    if (isGoogleDriveTrack(currentTrack) && !hasAdminPrivilege) {
-      setIsPlaying(false);
-      showToast('গুগল ড্রাইভের ভিডিও শুধুমাত্র অ্যাডমিন ও কো-অ্যাডমিন চালু করতে পারবেন।');
-      return;
-    }
-    setIsPlaying((prev) => !prev);
-  };
-
   const loadAndPlayTrack = (index: number, autoPlay: boolean = true) => {
     if (videos.length === 0) return;
     const target = videos[index];
+    if (!effectiveAdminPrivilege && target && hiddenFolderNamesSet.has(target.folder || 'সাধারণ')) {
+      return;
+    }
     setCurrentIndex(index);
-    if (isGoogleDriveTrack(target) && !hasAdminPrivilege) {
+    if (isGoogleDriveTrack(target) && !effectiveAdminPrivilege) {
       setIsPlaying(false);
       return;
     }
     setIsPlaying(autoPlay);
   };
 
-  const handleNext = () => {
-    if (videos.length === 0) return;
-    if (isShuffle) {
-      let nextIdx = Math.floor(Math.random() * videos.length);
-      if (nextIdx === currentIndex && videos.length > 1) {
-        nextIdx = (nextIdx + 1) % videos.length;
-      }
-      loadAndPlayTrack(nextIdx, true);
-      return;
-    }
-    const nextIdx = (currentIndex + 1) % videos.length;
-    loadAndPlayTrack(nextIdx, true);
-  };
-
-  const handlePrev = () => {
-    if (videos.length === 0) return;
-    const prevIdx = (currentIndex - 1 + videos.length) % videos.length;
-    loadAndPlayTrack(prevIdx, true);
-  };
-
-  const handleShuffleToggle = () => {
-    setIsShuffle((prev) => !prev);
-  };
-
-  const handleRepeatToggle = () => {
-    if (repeatMode === 'normal') {
-      setRepeatMode('repeat-all');
-    } else if (repeatMode === 'repeat-all') {
-      setRepeatMode('repeat-one');
-    } else {
-      setRepeatMode('normal');
-    }
-  };
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    if (!adminAuthConfigured) {
-      setLoginError('নিরাপদ এডমিন লগইন এখনও কনফিগার করা হয়নি।');
+    const normalizedEmail = loginEmail.trim().toLowerCase();
+    if (!normalizedEmail || !loginPassword) {
+      setLoginError('ইমেইল এবং পাসওয়ার্ড দিন।');
       return;
     }
-    try {
-      const { user } = await signInWithEmailAndPassword(adminAuth, loginEmail.trim().toLowerCase(), loginPassword);
-      if (!user.email || !user.emailVerified ||
-          (user.email !== OWNER_EMAIL && !(await getDocFromServer(doc(db, 'admin_access', user.email))).exists())) {
-        await signOut(adminAuth);
-        setLoginError('যাচাইকৃত এডমিন অ্যাকাউন্ট প্রয়োজন।');
+
+    if (adminStatus.needsSetup) {
+      if (loginPassword.length < 6) {
+        setLoginError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
         return;
       }
-      setIsLoginModalOpen(false);
-      setLoginPassword('');
-      showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
+      if (loginPassword !== setupConfirmPassword) {
+        setLoginError('দুইটি পাসওয়ার্ড মিলছে না। অনুগ্রহ করে একই পাসওয়ার্ড দিন।');
+        return;
+      }
+      setIsSubmittingAuth(true);
+      try {
+        const res = await fetch('/api/admin/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token) {
+          setLoginError(data?.error || 'পাসওয়ার্ড সেটআপ করা যায়নি।');
+          return;
+        }
+        setAdminToken(data.token);
+        adminTokenRef.current = data.token;
+        setAuthRole(data.role === 'co_admin' ? 'co_admin' : 'main_admin');
+        setLoggedInEmail(data.email || normalizedEmail);
+        setAdminStatus((prev) => ({ ...prev, needsSetup: false }));
+        setIsLoginModalOpen(false);
+        setLoginPassword('');
+        setSetupConfirmPassword('');
+        showToast('এডমিন পাসওয়ার্ড সেটআপ ও নিরাপদ লগইন সফল হয়েছে!');
+      } catch {
+        setLoginError('সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।');
+      } finally {
+        setIsSubmittingAuth(false);
+      }
+      return;
+    }
+
+    setIsSubmittingAuth(true);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.token) {
+        setAdminToken(data.token);
+        adminTokenRef.current = data.token;
+        setAuthRole(data.role === 'co_admin' ? 'co_admin' : 'main_admin');
+        setLoggedInEmail(data.email || normalizedEmail);
+        setIsLoginModalOpen(false);
+        setLoginPassword('');
+        showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
+        return;
+      }
+      if (adminAuthConfigured) {
+        try {
+          const { user } = await signInWithEmailAndPassword(adminAuth, normalizedEmail, loginPassword);
+          if (user.email && user.emailVerified &&
+              (user.email === OWNER_EMAIL || (await getDocFromServer(doc(db, 'admin_access', user.email))).exists())) {
+            setIsLoginModalOpen(false);
+            setLoginPassword('');
+            showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
+            return;
+          }
+          await signOut(adminAuth).catch(() => {});
+        } catch {
+          // ignore fallback error and show server error message
+        }
+      }
+      setLoginError(data?.error || 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
     } catch {
-      await signOut(adminAuth).catch(() => {});
-      setLoginError('লগইন যাচাই করা যায়নি। অ্যাকাউন্ট ও সংযোগ পরীক্ষা করুন।');
+      setLoginError('লগইন যাচাই করা যায়নি। সংযোগ পরীক্ষা করুন।');
+    } finally {
+      setIsSubmittingAuth(false);
     }
   };
 
@@ -1602,9 +1904,14 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'লগআউট',
       onConfirm: async () => {
         try {
-          await signOut(adminAuth);
+          if (adminAuthConfigured) {
+            await signOut(adminAuth).catch(() => {});
+          }
+          setAdminToken(null);
+          adminTokenRef.current = null;
           setAuthRole('none');
           setLoggedInEmail('');
+          setCoAdmins([]);
           showToast('লগআউট সম্পন্ন হয়েছে।');
         } catch {
           showToast('লগআউট করা যায়নি। আবার চেষ্টা করুন।');
@@ -1619,7 +1926,7 @@ export const RajTutorial: React.FC = () => {
     if (!isMainAdmin) return;
     const email = newCoAdminEmail.trim().toLowerCase();
 
-    if (!email || email.length > 128 || /[\/\s]/.test(email)) {
+    if (!email || email.length > 128 || /[\/\s]/.test(email) || !email.includes('@')) {
       setCoAdminFormError('সঠিক ইমেইল দিন।');
       return;
     }
@@ -1629,14 +1936,44 @@ export const RajTutorial: React.FC = () => {
       return;
     }
 
+    if (!newCoAdminPassword || newCoAdminPassword.length < 6) {
+      setCoAdminFormError('কো-এডমিনের জন্য কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।');
+      return;
+    }
+
     try {
-      await setDoc(doc(db, 'admin_access', email), {
-        email,
-        note: newCoAdminNote.trim().slice(0, 200),
-        createdAt: new Date().toLocaleDateString('bn-BD'),
-      });
+      if (adminTokenRef.current) {
+        const res = await fetch('/api/admin/co-admins', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            email,
+            password: newCoAdminPassword,
+            note: newCoAdminNote.trim().slice(0, 200),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.item) {
+          setCoAdminFormError(data?.error || 'কো-এডমিন যুক্ত করতে সমস্যা হয়েছে।');
+          return;
+        }
+        setCoAdmins((prev) => {
+          const filtered = prev.filter((c) => c.email !== email);
+          return [...filtered, data.item];
+        });
+      } else {
+        await setDoc(doc(db, 'admin_access', email), {
+          email,
+          note: newCoAdminNote.trim().slice(0, 200),
+          createdAt: new Date().toLocaleDateString('bn-BD'),
+        });
+      }
 
       setNewCoAdminEmail('');
+      setNewCoAdminPassword('');
       setNewCoAdminNote('');
       setCoAdminFormError('');
       showToast(`কো-এডমিন (${email}) সফলভাবে যুক্ত হয়েছে!`);
@@ -1653,7 +1990,18 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'বাতিল করুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'admin_access', id));
+          if (adminTokenRef.current) {
+            const res = await fetch(`/api/admin/co-admins/${encodeURIComponent(id)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${adminTokenRef.current}` },
+            });
+            if (!res.ok) {
+              throw new Error('Failed to remove co-admin');
+            }
+            setCoAdmins((prev) => prev.filter((c) => c.id !== id && c.email !== email));
+          } else {
+            await deleteDoc(doc(db, 'admin_access', id));
+          }
           showToast(`কো-এডমিন (${email}) রিমুভ করা হয়েছে।`);
         } catch (error) {
           showToast('কো-এডমিন রিমুভ করতে সমস্যা হয়েছে।');
@@ -1663,17 +2011,42 @@ export const RajTutorial: React.FC = () => {
     });
   };
 
-  // Share Site Link (Main Admin Only)
+  // Share Current Active Page Link
   const handleShareSite = async () => {
-    const url = window.location.href;
+    const TAB_TITLES: Record<ActiveTab, string> = {
+      home: 'Midnight Magician — হোম',
+      videos: 'Midnight Magician — ভিডিও',
+      books: 'Midnight Magician — বই সমগ্র',
+      gimmick: 'Midnight Magician — ম্যাজিক গিমিক',
+      portfolio: 'Midnight Magician — পোর্টফোলিও',
+      budget: 'Midnight Magician — বাজেট প্রোপোজাল',
+      bill: 'Midnight Magician — বিল',
+      receipt: 'Midnight Magician — মানি রিসিট',
+      business: 'Midnight Magician — বিজনেস প্রোপোজাল',
+      contacts: 'Midnight Magician — যোগাযোগ',
+      drafts: 'Midnight Magician — খসড়া নোট',
+    };
+    const shareUrlObj = new URL(window.location.href);
+    if (!standaloneApp) {
+      if (activeTab === 'home') {
+        shareUrlObj.searchParams.delete('tab');
+      } else {
+        shareUrlObj.searchParams.set('tab', activeTab);
+      }
+    }
+    const url = shareUrlObj.toString();
+    const pageTitle = standaloneApp
+      ? STANDALONE_APP_META[standaloneApp].title
+      : TAB_TITLES[activeTab] || 'Midnight Magician';
+
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'Midnight Magician',
-          text: 'মিডনাইট ম্যাজিশিয়ান - ভিডিও ও ই-বুক সমগ্র',
+          title: pageTitle,
+          text: `${pageTitle} পেজটি দেখুন`,
           url,
         });
-        showToast('লিংক সফলভাবে শেয়ার করা হয়েছে!');
+        showToast('পেজ লিংক সফলভাবে শেয়ার করা হয়েছে!');
         return;
       } catch {
         // Fallback
@@ -1681,9 +2054,9 @@ export const RajTutorial: React.FC = () => {
     }
     try {
       await navigator.clipboard.writeText(url);
-      showToast('ওয়েবসাইট লিংক কপি হয়েছে! যেকোনো কাউকে শেয়ার করুন।');
+      showToast('এই পেজের লিংক কপি হয়েছে! যেকোনো কাউকে শেয়ার করুন।');
     } catch {
-      showToast(`ওয়েবসাইট লিংক: ${url}`);
+      showToast(`পেজ লিংক: ${url}`);
     }
   };
 
@@ -1698,27 +2071,22 @@ export const RajTutorial: React.FC = () => {
     setIsDeletingTrack(true);
     const item = trackToDelete;
     try {
-      await deleteDoc(doc(db, 'videos', item.id));
-      setVideos((prev) => {
-        const next = prev.filter((v) => v.id !== item.id);
-        try {
-          localStorage.setItem('raj_tutorial_videos', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        if (currentIndex >= next.length) {
-          setCurrentIndex(0);
-          currentVideoIdRef.current = next[0]?.id || null;
-        } else if (prev[currentIndex]?.id === item.id) {
-          currentVideoIdRef.current = next[currentIndex]?.id || next[0]?.id || null;
-        }
-        return next;
-      });
+      const next = videos.filter((v) => v.id !== item.id);
+      await syncCatalogCollection('videos', next, 'raj_tutorial_videos');
+      if (adminAuth.currentUser) {
+        await deleteDoc(doc(db, 'videos', item.id)).catch(() => {});
+      }
+      setVideos(next);
+      if (currentIndex >= next.length) {
+        setCurrentIndex(0);
+        currentVideoIdRef.current = next[0]?.id || null;
+      } else if (videos[currentIndex]?.id === item.id) {
+        currentVideoIdRef.current = next[currentIndex]?.id || next[0]?.id || null;
+      }
       setTrackToDelete(null);
       showToast('ভিডিওটি সফলভাবে মুছে ফেলা হয়েছে।');
-    } catch (error) {
+    } catch {
       showToast('ভিডিও ডিলিট করতে সমস্যা হয়েছে! অনুগ্রহ করে আবার চেষ্টা করুন।');
-      handleFirestoreError(error, OperationType.DELETE, `videos/${item.id}`);
     } finally {
       setIsDeletingTrack(false);
     }
@@ -1730,20 +2098,23 @@ export const RajTutorial: React.FC = () => {
     if (!trimmed) return;
     try {
       const safeId = trimmed.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
-      await setDoc(doc(db, 'folders', safeId), {
-        name: trimmed,
-        description: newFolderDesc.trim(),
-      });
-      setFolders((prev) => {
-        const filtered = prev.filter((f) => f.name !== trimmed);
-        return [...filtered, { id: safeId, name: trimmed, description: newFolderDesc.trim() }];
-      });
+      const next = [
+        ...folders.filter((f) => f.name !== trimmed),
+        { id: safeId, name: trimmed, description: newFolderDesc.trim() },
+      ];
+      await syncCatalogCollection('folders', next, 'raj_tutorial_folders_v2');
+      if (adminAuth.currentUser) {
+        await setDoc(doc(db, 'folders', safeId), {
+          name: trimmed,
+          description: newFolderDesc.trim(),
+        }).catch(() => {});
+      }
+      setFolders(next);
       setNewFolderName('');
       setNewFolderDesc('');
       showToast(`"${trimmed}" ক্যাটাগরি তৈরি হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('ফোল্ডার তৈরি করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.WRITE, 'folders');
     }
   };
 
@@ -1753,6 +2124,45 @@ export const RajTutorial: React.FC = () => {
     setEditFolderDesc(f.description || '');
   };
 
+  const handleToggleFolderVisibility = async (folderInput: FolderItem) => {
+    if (!effectiveAdminPrivilege) return;
+    const existing = folders.find((f) => f.id === folderInput.id || f.name === folderInput.name);
+    const targetFolder: FolderItem = existing || {
+      id: folderInput.id || folderInput.name.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_'),
+      name: folderInput.name,
+      description: folderInput.description || '',
+      hiddenForUsers: false,
+    };
+    const nextHidden = !Boolean(targetFolder.hiddenForUsers);
+    const nextFolders = existing
+      ? folders.map((f) =>
+          f.id === existing.id ? { ...f, hiddenForUsers: nextHidden } : f
+        )
+      : [...folders, { ...targetFolder, hiddenForUsers: nextHidden }];
+    try {
+      await syncCatalogCollection('folders', nextFolders, 'raj_tutorial_folders_v2');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'folders', targetFolder.id),
+          {
+            name: targetFolder.name,
+            description: targetFolder.description || '',
+            hiddenForUsers: nextHidden,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setFolders(nextFolders);
+      showToast(
+        nextHidden
+          ? `"${targetFolder.name}" ফোল্ডারটি ব্যবহারকারীদের জন্য হাইড করা হয়েছে।`
+          : `"${targetFolder.name}" ফোল্ডারটি সবার জন্য শো করা হয়েছে।`
+      );
+    } catch {
+      showToast('ফোল্ডারের অবস্থা পরিবর্তন করা যায়নি।');
+    }
+  };
+
   const handleSaveEditFolder = async () => {
     if (!hasAdminPrivilege || !editingFolderId) return;
     const name = editFolderName.trim();
@@ -1760,40 +2170,38 @@ export const RajTutorial: React.FC = () => {
     const oldFolder = folders.find((f) => f.id === editingFolderId);
     const oldName = oldFolder?.name;
     try {
-      await setDoc(
-        doc(db, 'folders', editingFolderId),
-        { name, description: editFolderDesc.trim() },
-        { merge: true }
+      const nextFolders = folders.map((f) =>
+        f.id === editingFolderId
+          ? { ...f, name, description: editFolderDesc.trim() }
+          : f
       );
-      setFolders((prev) =>
-        prev.map((f) =>
-          f.id === editingFolderId
-            ? { ...f, name, description: editFolderDesc.trim() }
-            : f
-        )
-      );
+      await syncCatalogCollection('folders', nextFolders, 'raj_tutorial_folders_v2');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'folders', editingFolderId),
+          { name, description: editFolderDesc.trim() },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setFolders(nextFolders);
       if (oldName && oldName !== name) {
-        // Sync videos belonging to old folder name
         const updatedVideos = videos.map((v) =>
           v.folder === oldName ? { ...v, folder: name } : v
         );
+        await syncCatalogCollection('videos', updatedVideos, 'raj_tutorial_videos');
         setVideos(updatedVideos);
-        try {
-          localStorage.setItem('raj_tutorial_videos', JSON.stringify(updatedVideos));
-        } catch {
-          // ignore
+        if (adminAuth.currentUser) {
+          videos
+            .filter((v) => v.folder === oldName)
+            .forEach((v) => {
+              setDoc(doc(db, 'videos', v.id), { folder: name }, { merge: true }).catch(() => {});
+            });
         }
-        videos
-          .filter((v) => v.folder === oldName)
-          .forEach((v) => {
-            setDoc(doc(db, 'videos', v.id), { folder: name }, { merge: true }).catch(() => {});
-          });
       }
       setEditingFolderId(null);
       showToast(`ফোল্ডার তথ্য আপডেট হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('ফোল্ডার আপডেট করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.UPDATE, `folders/${editingFolderId}`);
     }
   };
 
@@ -1804,12 +2212,15 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'folders', folderItem.id));
-          setFolders((prev) => prev.filter((f) => f.id !== folderItem.id));
+          const next = folders.filter((f) => f.id !== folderItem.id);
+          await syncCatalogCollection('folders', next, 'raj_tutorial_folders_v2');
+          if (adminAuth.currentUser) {
+            await deleteDoc(doc(db, 'folders', folderItem.id)).catch(() => {});
+          }
+          setFolders(next);
           showToast(`"${folderItem.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
-        } catch (error) {
+        } catch {
           showToast('ফোল্ডার মুছে ফেলতে সমস্যা হয়েছে।');
-          handleFirestoreError(error, OperationType.DELETE, `folders/${folderItem.id}`);
         }
       },
     });
@@ -1846,31 +2257,27 @@ export const RajTutorial: React.FC = () => {
           description: singleTrackDesc.trim().slice(0, 2000),
           createdAt,
         };
-        await setDoc(doc(db, 'videos', docId), {
-          name: newTrack.name,
-          youtubeId: newTrack.youtubeId,
-          videoUrl: newTrack.videoUrl || '',
-          platform: newTrack.platform || 'youtube',
-          folder: newTrack.folder,
-          description: newTrack.description || '',
-          createdAt,
-        });
-        setVideos((prev) => {
-          const updated = [newTrack, ...prev.filter((v) => v.id !== docId)];
-          try {
-            localStorage.setItem('raj_tutorial_videos', JSON.stringify(updated));
-          } catch {
-            // ignore
-          }
-          return updated;
-        });
+        const updated = [newTrack, ...videos.filter((v) => v.id !== docId)];
+        await syncCatalogCollection('videos', updated, 'raj_tutorial_videos');
+        if (adminAuth.currentUser) {
+          await setDoc(doc(db, 'videos', docId), {
+            name: newTrack.name,
+            youtubeId: newTrack.youtubeId,
+            videoUrl: newTrack.videoUrl || '',
+            platform: newTrack.platform || 'youtube',
+            folder: newTrack.folder,
+            description: newTrack.description || '',
+            createdAt,
+          }).catch(() => {});
+        }
+        setVideos(updated);
         currentVideoIdRef.current = docId;
         setCurrentIndex(0);
         setIsPlaying(true);
         setSingleTrackName('');
         setSingleTrackUrl('');
         setSingleTrackDesc('');
-        showToast('নতুন ভিডিও ক্লাউডে সফলভাবে যোগ হয়েছে!');
+        showToast('নতুন ভিডিও সফলভাবে যোগ হয়েছে!');
       } else {
         const lines = bulkTrackText.split('\n').filter((l) => l.trim().length > 0);
         if (lines.length === 0) {
@@ -1911,38 +2318,33 @@ export const RajTutorial: React.FC = () => {
             description: songDesc.slice(0, 2000),
             createdAt,
           };
-          await setDoc(doc(db, 'videos', docId), {
-            name: item.name,
-            youtubeId: item.youtubeId,
-            videoUrl: item.videoUrl || '',
-            platform: item.platform || 'youtube',
-            folder: item.folder,
-            description: item.description || '',
-            createdAt,
-          });
+          if (adminAuth.currentUser) {
+            await setDoc(doc(db, 'videos', docId), {
+              name: item.name,
+              youtubeId: item.youtubeId,
+              videoUrl: item.videoUrl || '',
+              platform: item.platform || 'youtube',
+              folder: item.folder,
+              description: item.description || '',
+              createdAt,
+            }).catch(() => {});
+          }
           newItems.push(item);
         }
-        setVideos((prev) => {
-          const updated = [...newItems, ...prev];
-          try {
-            localStorage.setItem('raj_tutorial_videos', JSON.stringify(updated));
-          } catch {
-            // ignore
-          }
-          return updated;
-        });
+        const updated = [...newItems, ...videos];
+        await syncCatalogCollection('videos', updated, 'raj_tutorial_videos');
+        setVideos(updated);
         if (newItems[0]) {
           currentVideoIdRef.current = newItems[0].id;
         }
         setCurrentIndex(0);
         setIsPlaying(true);
         setBulkTrackText('');
-        showToast(`${newItems.length}টি ভিডিও ক্লাউডে যোগ হয়েছে!`);
+        showToast(`${newItems.length}টি ভিডিও সফলভাবে যোগ হয়েছে!`);
       }
       setIsAddTrackModalOpen(false);
-    } catch (error) {
+    } catch {
       showToast('ভিডিও সেভ করতে সমস্যা হয়েছে! অনুগ্রহ করে আবার চেষ্টা করুন।');
-      handleFirestoreError(error, OperationType.WRITE, 'videos');
     }
   };
 
@@ -1975,30 +2377,31 @@ export const RajTutorial: React.FC = () => {
     }
     const desc = editTrackDesc.trim().slice(0, 2000);
     try {
-      await setDoc(
-        doc(db, 'videos', editTrackId),
-        {
-          name,
-          youtubeId: ytId,
-          videoUrl: rawUrl,
-          platform,
-          folder: editTrackFolder.slice(0, 100),
-          description: desc,
-        },
-        { merge: true }
+      const updated = videos.map((v) =>
+        v.id === editTrackId
+          ? { ...v, name, youtubeId: ytId, videoUrl: rawUrl, platform, folder: editTrackFolder, description: desc }
+          : v
       );
-      setVideos((prev) =>
-        prev.map((v) =>
-          v.id === editTrackId
-            ? { ...v, name, youtubeId: ytId, videoUrl: rawUrl, platform, folder: editTrackFolder, description: desc }
-            : v
-        )
-      );
+      await syncCatalogCollection('videos', updated, 'raj_tutorial_videos');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'videos', editTrackId),
+          {
+            name,
+            youtubeId: ytId,
+            videoUrl: rawUrl,
+            platform,
+            folder: editTrackFolder.slice(0, 100),
+            description: desc,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setVideos(updated);
       setIsEditModalOpen(false);
       showToast('ভিডিও তথ্য সফলভাবে আপডেট হয়েছে!');
-    } catch (error) {
+    } catch {
       showToast('ভিডিও আপডেট করতে সমস্যা হয়েছে!');
-      handleFirestoreError(error, OperationType.UPDATE, `videos/${editTrackId}`);
     }
   };
 
@@ -2016,7 +2419,6 @@ export const RajTutorial: React.FC = () => {
     if (success) {
       showToast('অ্যাপটি সফলভাবে আপনার ডিভাইসে ইনস্টল হয়েছে!');
     } else {
-      // Browser didn't show prompt or deferred prompt not fired yet
       showToast('ব্রাউজার মেনু থেকে "Add to Home Screen" বা "Install" চাপুন।');
     }
   };
@@ -2050,17 +2452,21 @@ export const RajTutorial: React.FC = () => {
         createdAt: new Date().toLocaleDateString('bn-BD'),
       };
 
-      await setDoc(doc(db, 'books', bookDocId), {
-        name: newBook.name,
-        author: newBook.author || '',
-        url: newBook.url,
-        coverImage: newBook.coverImage || '',
-        folder: newBook.folder,
-        description: newBook.description || '',
-        createdAt: newBook.createdAt,
-      });
+      const nextBooks = [newBook, ...books];
+      await syncCatalogCollection('books', nextBooks, 'raj_tutorial_books_v3');
+      if (adminAuth.currentUser) {
+        await setDoc(doc(db, 'books', bookDocId), {
+          name: newBook.name,
+          author: newBook.author || '',
+          url: newBook.url,
+          coverImage: newBook.coverImage || '',
+          folder: newBook.folder,
+          description: newBook.description || '',
+          createdAt: newBook.createdAt,
+        }).catch(() => {});
+      }
 
-      setBooks((prev) => [newBook, ...prev]);
+      setBooks(nextBooks);
       setCurrentBookIndex(0);
       setNewBookName('');
       setNewBookAuthor('');
@@ -2069,9 +2475,8 @@ export const RajTutorial: React.FC = () => {
       setNewBookDesc('');
       setIsAddBookModalOpen(false);
       showToast(`"${name}" বইটি সফলভাবে যুক্ত হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('বই সংরক্ষণ করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.WRITE, 'books');
     }
   };
 
@@ -2103,31 +2508,32 @@ export const RajTutorial: React.FC = () => {
     }
 
     try {
-      await setDoc(
-        doc(db, 'books', editBookId),
-        {
-          name,
-          author,
-          url,
-          coverImage,
-          folder,
-          description: desc,
-        },
-        { merge: true }
+      const nextBooks = books.map((b) =>
+        b.id === editBookId
+          ? { ...b, name, author, url, coverImage, folder, description: desc }
+          : b
       );
+      await syncCatalogCollection('books', nextBooks, 'raj_tutorial_books_v3');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'books', editBookId),
+          {
+            name,
+            author,
+            url,
+            coverImage,
+            folder,
+            description: desc,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
 
-      setBooks((prev) =>
-        prev.map((b) =>
-          b.id === editBookId
-            ? { ...b, name, author, url, coverImage, folder, description: desc }
-            : b
-        )
-      );
+      setBooks(nextBooks);
       setIsEditBookModalOpen(false);
       showToast('বইয়ের তথ্য সফলভাবে আপডেট হয়েছে!');
-    } catch (error) {
+    } catch {
       showToast('বই আপডেট করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.UPDATE, `books/${editBookId}`);
     }
   };
 
@@ -2138,15 +2544,18 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'books', book.id));
-          setBooks((prev) => prev.filter((b) => b.id !== book.id));
-          if (currentBookIndex >= books.length - 1) {
+          const nextBooks = books.filter((b) => b.id !== book.id);
+          await syncCatalogCollection('books', nextBooks, 'raj_tutorial_books_v3');
+          if (adminAuth.currentUser) {
+            await deleteDoc(doc(db, 'books', book.id)).catch(() => {});
+          }
+          setBooks(nextBooks);
+          if (currentBookIndex >= nextBooks.length) {
             setCurrentBookIndex(0);
           }
           showToast('বইটি মুছে ফেলা হয়েছে।');
-        } catch (error) {
+        } catch {
           showToast('বই মুছে ফেলতে সমস্যা হয়েছে।');
-          handleFirestoreError(error, OperationType.DELETE, `books/${book.id}`);
         }
       },
     });
@@ -2159,20 +2568,23 @@ export const RajTutorial: React.FC = () => {
     if (!trimmed) return;
     try {
       const safeId = trimmed.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_');
-      await setDoc(doc(db, 'book_folders', safeId), {
-        name: trimmed,
-        description: newBookFolderDesc.trim(),
-      });
-      setBookFolders((prev) => {
-        const filtered = prev.filter((bf) => bf.name !== trimmed);
-        return [...filtered, { id: safeId, name: trimmed, description: newBookFolderDesc.trim() }];
-      });
+      const next = [
+        ...bookFolders.filter((bf) => bf.name !== trimmed),
+        { id: safeId, name: trimmed, description: newBookFolderDesc.trim() },
+      ];
+      await syncCatalogCollection('book_folders', next, 'raj_tutorial_book_folders_v3');
+      if (adminAuth.currentUser) {
+        await setDoc(doc(db, 'book_folders', safeId), {
+          name: trimmed,
+          description: newBookFolderDesc.trim(),
+        }).catch(() => {});
+      }
+      setBookFolders(next);
       setNewBookFolderName('');
       setNewBookFolderDesc('');
       showToast(`বই ফোল্ডার "${trimmed}" তৈরি হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('বই ফোল্ডার তৈরি করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.WRITE, 'book_folders');
     }
   };
 
@@ -2191,35 +2603,34 @@ export const RajTutorial: React.FC = () => {
     const oldName = editingBookFolderOldName || existingBf?.name || '';
     const desc = editBookFolderDescVal.trim();
     try {
-      await setDoc(
-        doc(db, 'book_folders', editingBookFolderId),
-        { name, description: desc },
-        { merge: true }
-      );
-      setBookFolders((prev) => {
-        const exists = prev.some((bf) => bf.id === editingBookFolderId);
-        if (exists) {
-          return prev.map((bf) =>
+      const exists = bookFolders.some((bf) => bf.id === editingBookFolderId);
+      const nextBookFolders = exists
+        ? bookFolders.map((bf) =>
             bf.id === editingBookFolderId ? { ...bf, name, description: desc } : bf
-          );
-        }
-        return [...prev, { id: editingBookFolderId, name, description: desc }];
-      });
+          )
+        : [...bookFolders, { id: editingBookFolderId, name, description: desc }];
+      await syncCatalogCollection('book_folders', nextBookFolders, 'raj_tutorial_book_folders_v3');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'book_folders', editingBookFolderId),
+          { name, description: desc },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setBookFolders(nextBookFolders);
       if (oldName && oldName !== name) {
         const updatedBooks = books.map((b) =>
           b.folder === oldName ? { ...b, folder: name } : b
         );
+        await syncCatalogCollection('books', updatedBooks, 'raj_tutorial_books_v3');
         setBooks(updatedBooks);
-        try {
-          localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(updatedBooks));
-        } catch {
-          // ignore
+        if (adminAuth.currentUser) {
+          books
+            .filter((b) => b.folder === oldName)
+            .forEach((b) => {
+              setDoc(doc(db, 'books', b.id), { folder: name }, { merge: true }).catch(() => {});
+            });
         }
-        books
-          .filter((b) => b.folder === oldName)
-          .forEach((b) => {
-            setDoc(doc(db, 'books', b.id), { folder: name }, { merge: true }).catch(() => {});
-          });
         if (currentBookFilter === oldName) {
           setCurrentBookFilter(name);
         }
@@ -2227,9 +2638,8 @@ export const RajTutorial: React.FC = () => {
       setEditingBookFolderId(null);
       setEditingBookFolderOldName('');
       showToast(`বই ফোল্ডার তথ্য আপডেট হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('বই ফোল্ডার আপডেট করতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.UPDATE, `book_folders/${editingBookFolderId}`);
     }
   };
 
@@ -2240,15 +2650,18 @@ export const RajTutorial: React.FC = () => {
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
-          await deleteDoc(doc(db, 'book_folders', bf.id));
-          setBookFolders((prev) => prev.filter((item) => item.id !== bf.id));
+          const next = bookFolders.filter((item) => item.id !== bf.id);
+          await syncCatalogCollection('book_folders', next, 'raj_tutorial_book_folders_v3');
+          if (adminAuth.currentUser) {
+            await deleteDoc(doc(db, 'book_folders', bf.id)).catch(() => {});
+          }
+          setBookFolders(next);
           if (currentBookFilter === bf.name) {
             setCurrentBookFilter('all');
           }
           showToast(`"${bf.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
-        } catch (error) {
+        } catch {
           showToast('বই ফোল্ডার মুছে ফেলতে সমস্যা হয়েছে।');
-          handleFirestoreError(error, OperationType.DELETE, `book_folders/${bf.id}`);
         }
       },
     });
@@ -2259,7 +2672,11 @@ export const RajTutorial: React.FC = () => {
     return videos
       .map((item, originalIndex) => ({ ...item, originalIndex }))
       .filter((item) => {
-        if (currentFilter !== 'all' && (item.folder || 'সাধারণ') !== currentFilter) {
+        const folderName = item.folder || 'সাধারণ';
+        if (!effectiveAdminPrivilege && hiddenFolderNamesSet.has(folderName)) {
+          return false;
+        }
+        if (currentFilter !== 'all' && folderName !== currentFilter) {
           return false;
         }
         if (searchQuery) {
@@ -2271,7 +2688,7 @@ export const RajTutorial: React.FC = () => {
         }
         return true;
       });
-  }, [videos, currentFilter, searchQuery]);
+  }, [videos, currentFilter, searchQuery, effectiveAdminPrivilege, hiddenFolderNamesSet]);
 
   const groupedTracks = useMemo(() => {
     const map: Record<string, typeof displayedTracks> = {};
@@ -2325,25 +2742,74 @@ export const RajTutorial: React.FC = () => {
   };
 
   return (
-    <div className="rs-player-wrapper relative">
+    <div ref={playerScopeRef} className="rs-player-wrapper relative">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-5 z-[9999] bg-[#00d2ff] text-[#12121e] px-4 py-2 rounded-xl shadow-2xl font-bold text-xs flex items-center gap-2 animate-bounce border border-white/20">
+        <div data-site-editor-ui="true" className="fixed top-5 z-[9999] bg-[#00d2ff] text-[#12121e] px-4 py-2 rounded-xl shadow-2xl font-bold text-xs flex items-center gap-2 animate-bounce border border-white/20">
           <i className="fa-solid fa-circle-check text-sm"></i>
           <span>{toastMessage}</span>
         </div>
       )}
 
-      <div className={`player-container ${activeTab === 'bill' ? 'bill-mode' : activeTab === 'receipt' ? 'receipt-mode' : activeTab === 'drafts' ? 'drafts-mode' : activeTab === 'books' ? 'books-mode' : activeTab === 'gimmick' ? 'gimmick-mode' : ''}`}>
+      {/* User Preview Mode Floating Exit Pill (Visible to Admin when previewing as regular user) */}
+      {hasAdminPrivilege && isUserPreviewMode && (
+        <div
+          data-site-editor-ui="true"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9995] bg-[#16162b]/95 border border-cyan-400/60 text-cyan-200 px-3.5 py-2 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3 text-xs"
+        >
+          <span className="flex items-center gap-1.5 font-semibold">
+            <i className="fa-solid fa-eye text-cyan-400"></i>
+            <span>সাধারণ ব্যবহারকারী প্রিভিউ মোড</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsUserPreviewMode(false);
+              showToast('এডমিন ভিউতে ফিরে এসেছেন।');
+            }}
+            className="bg-cyan-500 hover:bg-cyan-400 text-[#061524] font-extrabold px-3 py-1 rounded-xl cursor-pointer transition-colors"
+          >
+            এডমিন মোডে ফিরুন
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`player-container ${
+          activeTab === 'home'
+            ? 'home-mode'
+            : activeTab === 'portfolio'
+              ? 'portfolio-mode'
+              : activeTab === 'business' || activeTab === 'budget'
+                ? 'proposal-mode'
+                : activeTab === 'bill'
+                  ? 'bill-mode'
+                  : activeTab === 'receipt'
+                    ? 'receipt-mode'
+                    : activeTab === 'drafts'
+                      ? 'drafts-mode'
+                      : activeTab === 'books'
+                        ? 'books-mode'
+                        : activeTab === 'gimmick'
+                          ? 'gimmick-mode'
+                          : ''
+        }`}
+      >
         {/* Header */}
         <div className="header">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2>
+            <h2
+              onClick={() => {
+                if (!standaloneApp) setActiveTab('home');
+              }}
+              className={!standaloneApp ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''}
+              title={!standaloneApp ? 'হোম পেজে ফিরে যান' : undefined}
+            >
               <img
                 src={
                   standaloneApp
                     ? STANDALONE_APP_META[standaloneApp].logo
-                    : '/assets/aistudio/Headline_Logo_41f367d1.png'
+                    : './assets/aistudio/Headline_Logo_41f367d1.png'
                 }
                 alt={
                   standaloneApp
@@ -2358,12 +2824,12 @@ export const RajTutorial: React.FC = () => {
                   : 'Midnight Magician'}
               </span>
             </h2>
-            {isMainAdmin && (
+            {effectiveMainAdmin && (
               <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-bold">
                 Owner Admin
               </span>
             )}
-            {isCoAdmin && (
+            {isCoAdmin && effectiveAdminPrivilege && (
               <span className="text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 px-2 py-0.5 rounded-full font-bold">
                 Co-Admin
               </span>
@@ -2371,18 +2837,23 @@ export const RajTutorial: React.FC = () => {
           </div>
 
           <div className="top-actions flex items-center gap-2">
-            {/* Contextual Action Buttons based on Active Tab */}
-            {activeTab === 'videos' && (
+            {!standaloneApp && activeTab !== 'home' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('home')}
+                className="h-9 px-3 rounded-xl bg-[#202038] hover:bg-[#00d2ff] text-zinc-200 hover:text-[#12121e] border border-white/15 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                title="হোম পেজ"
+              >
+                <i className="fa-solid fa-house text-xs"></i>
+                <span className="hidden sm:inline">হোম</span>
+              </button>
+            )}
+            {/* Contextual Action Buttons based on Active Tab (Admin / Co-Admin Only for Video, Books, Contacts, Gimmick) */}
+            {activeTab === 'videos' && effectiveAdminPrivilege && (
               <button
                 type="button"
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-[#00d2ff] to-blue-500 hover:brightness-110 text-[#061524] border border-cyan-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-cyan-500/30 transition-all hover:scale-105 cursor-pointer"
                 onClick={() => {
-                  if (!hasAdminPrivilege) {
-                    showToast('নতুন ভিডিও যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
-                    setLoginError('');
-                    setIsLoginModalOpen(true);
-                    return;
-                  }
                   setModalSelectedFolder(allVideoFolders[0] || 'সাধারণ');
                   setAddMode('single');
                   setIsAddTrackModalOpen(true);
@@ -2393,17 +2864,11 @@ export const RajTutorial: React.FC = () => {
               </button>
             )}
 
-            {activeTab === 'books' && (
+            {activeTab === 'books' && effectiveAdminPrivilege && (
               <button
                 type="button"
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 text-[#051f17] border border-emerald-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/30 transition-all hover:scale-105 cursor-pointer"
                 onClick={() => {
-                  if (!hasAdminPrivilege) {
-                    showToast('নতুন বই যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
-                    setLoginError('');
-                    setIsLoginModalOpen(true);
-                    return;
-                  }
                   setNewBookFolder(allBookFolders[0] || 'ম্যাজিক বই');
                   setIsAddBookModalOpen(true);
                 }}
@@ -2413,17 +2878,11 @@ export const RajTutorial: React.FC = () => {
               </button>
             )}
 
-            {activeTab === 'contacts' && (
+            {activeTab === 'contacts' && effectiveAdminPrivilege && (
               <button
                 type="button"
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-fuchsia-500 to-purple-600 hover:brightness-110 text-white border border-fuchsia-300/60 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-purple-500/30 transition-all hover:scale-105 cursor-pointer"
                 onClick={() => {
-                  if (!hasAdminPrivilege) {
-                    showToast('নতুন কন্টাক্ট যোগ করতে অনুগ্রহ করে এডমিন লগইন করুন।');
-                    setLoginError('');
-                    setIsLoginModalOpen(true);
-                    return;
-                  }
                   setNewContactName('');
                   setNewContactPhoto('');
                   setNewContactPhone('');
@@ -2454,7 +2913,7 @@ export const RajTutorial: React.FC = () => {
               </button>
             )}
 
-            {activeTab === 'gimmick' && (
+            {activeTab === 'gimmick' && effectiveAdminPrivilege && (
               <button
                 type="button"
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-rose-500 to-pink-600 hover:brightness-110 text-white border border-rose-300/60 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-rose-500/30 transition-all hover:scale-105 cursor-pointer"
@@ -2466,7 +2925,7 @@ export const RajTutorial: React.FC = () => {
             )}
 
             {/* Right Side Menu Toggle Button & Dropdown */}
-            <div className="relative">
+            <div className="relative" data-site-editor-ui="true">
               <button
                 id="header-menu-toggle-btn"
                 className="w-9 h-9 rounded-xl bg-[#202038] hover:bg-[#00d2ff] text-[#00d2ff] hover:text-[#12121e] border border-white/20 flex items-center justify-center transition-all cursor-pointer shadow-md"
@@ -2484,7 +2943,7 @@ export const RajTutorial: React.FC = () => {
                   className="absolute right-0 top-10 z-[999] w-60 bg-[#18182d] border border-[#00d2ff]/40 rounded-2xl p-2 shadow-2xl space-y-1 animate-in fade-in slide-in-from-top-2 duration-150"
                 >
                   {/* Account badge */}
-                  {hasAdminPrivilege ? (
+                  {effectiveAdminPrivilege ? (
                     <div className="px-3 py-2 bg-[#101020] rounded-xl border border-white/10 mb-1">
                       <div className="text-[10px] text-zinc-400">লগইন অ্যাকাউন্ট:</div>
                       <div className="text-xs font-bold text-white truncate">{loggedInEmail || 'Admin'}</div>
@@ -2510,22 +2969,56 @@ export const RajTutorial: React.FC = () => {
                     <span>{isInstalled ? 'অ্যাপ ইনস্টলড' : 'অ্যাপ ইনস্টল করুন'}</span>
                   </button>
 
-                  {/* Share Button (Main Admin) */}
-                  {isMainAdmin && (
+                  {/* User Preview Mode Toggle (Admin / Co-Admin) */}
+                  {hasAdminPrivilege && (
                     <button
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-[#00d2ff] hover:bg-[#00d2ff]/20 flex items-center gap-2.5 transition-colors"
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 flex items-center gap-2.5 transition-colors"
                       onClick={() => {
                         setIsHeaderMenuOpen(false);
-                        handleShareSite();
+                        const next = !isUserPreviewMode;
+                        setIsUserPreviewMode(next);
+                        if (next) {
+                          setIsSiteTextEditMode(false);
+                          setIsSiteTextModalOpen(false);
+                          showToast('সাধারণ ব্যবহারকারী প্রিভিউ মোড চালু হয়েছে।');
+                        } else {
+                          showToast('এডমিন মোডে ফিরে এসেছেন।');
+                        }
                       }}
                     >
-                      <i className="fa-solid fa-share-nodes text-sm w-4 text-center"></i>
-                      <span>শেয়ার করুন</span>
+                      <i className={`fa-solid ${isUserPreviewMode ? 'fa-user-shield' : 'fa-eye'} text-sm w-4 text-center`}></i>
+                      <span>{isUserPreviewMode ? 'এডমিন মোডে ফিরুন' : 'প্রিভিউ (সাধারণ ভিউ)'}</span>
                     </button>
                   )}
 
+                  {/* Site-Wide Text Editor Button (Admin / Co-Admin) */}
+                  {effectiveAdminPrivilege && (
+                    <button
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-amber-200 hover:bg-amber-500/20 flex items-center gap-2.5 transition-colors"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        setIsSiteTextModalOpen(true);
+                      }}
+                    >
+                      <i className="fa-solid fa-pen-to-square text-sm w-4 text-center"></i>
+                      <span>ওয়েবসাইট টেক্সট এডিট</span>
+                    </button>
+                  )}
+
+                  {/* Share Current Page Button */}
+                  <button
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-[#00d2ff] hover:bg-[#00d2ff]/20 flex items-center gap-2.5 transition-colors"
+                    onClick={() => {
+                      setIsHeaderMenuOpen(false);
+                      void handleShareSite();
+                    }}
+                  >
+                    <i className="fa-solid fa-share-nodes text-sm w-4 text-center"></i>
+                    <span>এই পেজ শেয়ার করুন</span>
+                  </button>
+
                   {/* Co-Admin Management Button (Main Admin) */}
-                  {isMainAdmin && (
+                  {effectiveMainAdmin && (
                     <button
                       className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-purple-300 hover:bg-purple-500/20 flex items-center gap-2.5 transition-colors"
                       onClick={() => {
@@ -2540,7 +3033,7 @@ export const RajTutorial: React.FC = () => {
                   )}
 
                   {/* Extra Folder Tools if logged in */}
-                  {hasAdminPrivilege && (
+                  {effectiveAdminPrivilege && (
                     <div className="pt-1 border-t border-white/10">
                       {activeTab === 'videos' && (
                         <button
@@ -2588,6 +3081,8 @@ export const RajTutorial: React.FC = () => {
                         onClick={() => {
                           setIsHeaderMenuOpen(false);
                           setLoginError('');
+                          setSetupConfirmPassword('');
+                          void refreshAdminStatus();
                           setIsLoginModalOpen(true);
                         }}
                       >
@@ -2609,11 +3104,11 @@ export const RajTutorial: React.FC = () => {
             type="button"
             className={`main-tab-btn ${activeTab === 'videos' ? 'active' : ''}`}
             onClick={() => setActiveTab('videos')}
-            title={`ভিডিও (${videos.length})`}
-            aria-label={`ভিডিও (${videos.length})`}
+            title={`ভিডিও (${visibleVideos.length})`}
+            aria-label={`ভিডিও (${visibleVideos.length})`}
           >
             <img
-              src="./assets/aistudio/Vedio_Logo_feb912df.png"
+              src="/assets/aistudio/veeeeeeeeeeeee_67242494.png"
               alt="ভিডিও"
               className="tab-icon-img"
             />
@@ -2626,21 +3121,60 @@ export const RajTutorial: React.FC = () => {
             aria-label={`বই (${books.length})`}
           >
             <img
-              src="./assets/aistudio/Books_05f65e05.png"
+              src="/assets/aistudio/Booooooooooooo_cd018c22.png"
               alt="বই"
-              className="tab-icon-img tab-icon-img--large"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'gimmick' ? 'active' : ''}`}
+            onClick={() => setActiveTab('gimmick')}
+            title="ম্যাজিক গিমিক"
+            aria-label="ম্যাজিক গিমিক"
+          >
+            <img
+              src="/assets/aistudio/000000000000000000_85074fd3.png"
+              alt="গিমিক"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'portfolio' ? 'active' : ''}`}
+            onClick={() => setActiveTab('portfolio')}
+            title="পোর্টফোলিও"
+            aria-label="পোর্টফোলিও"
+          >
+            <img
+              src="./assets/aistudio/Portf_c24ea21d.png"
+              alt="পোর্টফোলিও"
+              className="tab-icon-img"
+            />
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === 'budget' ? 'active' : ''}`}
+            onClick={() => setActiveTab('budget')}
+            title="বাজেট প্রোপোজাল"
+            aria-label="বাজেট প্রোপোজাল"
+          >
+            <img
+              src="./assets/aistudio/Budget_Proposal_81e62bc8.png"
+              alt="বাজেট প্রোপোজাল"
+              className="tab-icon-img"
             />
           </button>
           <button
             type="button"
             className={`main-tab-btn ${activeTab === 'bill' ? 'active' : ''}`}
             onClick={() => setActiveTab('bill')}
-            title="Bill"
-            aria-label="Bill"
+            title="বিল"
+            aria-label="বিল"
           >
             <img
               src="./assets/aistudio/Bill_Logo_831f8727.png"
-              alt="Bill"
+              alt="বিল"
               className="tab-icon-img"
             />
           </button>
@@ -2659,18 +3193,28 @@ export const RajTutorial: React.FC = () => {
           </button>
           <button
             type="button"
-            className={`main-tab-btn ${activeTab === 'gimmick' ? 'active' : ''}`}
-            onClick={() => setActiveTab('gimmick')}
-            title="Gimmick"
-            aria-label="Gimmick"
+            className={`main-tab-btn ${activeTab === 'business' ? 'active' : ''}`}
+            onClick={() => setActiveTab('business')}
+            title="বিজনেস প্রোপোজাল"
+            aria-label="বিজনেস প্রোপোজাল"
           >
             <img
-              src="./assets/aistudio/Product_Logo_f3347d25.png"
-              alt="Gimmick"
-              className="tab-icon-img tab-icon-img--large"
+              src="./assets/aistudio/Business_Proposal_dcf72ec7.png"
+              alt="বিজনেস প্রোপোজাল"
+              className="tab-icon-img"
             />
           </button>
         </div>
+        )}
+
+        {/* ==================== HOME PAGE VIEW ==================== */}
+        {activeTab === 'home' && (
+          <div className="pt-1">
+            <HomeShowcaseView
+              onSelectTab={(tab) => setActiveTab(tab)}
+              counts={{ videos: videos.length, books: books.length }}
+            />
+          </div>
         )}
 
         {/* ==================== TAB 1: VIDEOS CONTENT ==================== */}
@@ -2681,12 +3225,12 @@ export const RajTutorial: React.FC = () => {
               const videoInput = currentTrack.videoUrl || currentTrack.youtubeId;
               const embedData = getVideoEmbedData(videoInput, isPlaying);
               const isDriveVideo = isGoogleDriveTrack(currentTrack);
-              const isDriveRestricted = isDriveVideo && !hasAdminPrivilege;
+              const isDriveRestricted = isDriveVideo && !effectiveAdminPrivilege;
               const driveThumbUrl = getTrackDriveThumbnailUrl(currentTrack);
 
               return (
                 <>
-                  <div id="youtubePlayerContainer" style={{ height: '215px', position: 'relative' }}>
+                  <div id="youtubePlayerContainer" style={{ position: 'relative' }}>
                     {isDriveRestricted ? (
                       <div
                         className="w-full h-full relative bg-[#0b0b14] select-none overflow-hidden"
@@ -2774,7 +3318,7 @@ export const RajTutorial: React.FC = () => {
             </div>
 
             {/* Video Description / Text (Non-admin users see "Paid Vedio" for Google Drive videos) */}
-            {isGoogleDriveTrack(currentTrack) && !hasAdminPrivilege ? (
+            {isGoogleDriveTrack(currentTrack) && !effectiveAdminPrivilege ? (
               <div className="bg-[#24243b]/95 border border-amber-500/40 rounded-xl p-3 my-2 text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap shadow-inner relative overflow-hidden">
                 <div className="text-[11px] font-bold text-amber-400 mb-1 flex items-center gap-1.5">
                   <i className="fa-solid fa-file-lines text-xs"></i>
@@ -2794,47 +3338,6 @@ export const RajTutorial: React.FC = () => {
                 <p className="text-zinc-200 text-xs leading-relaxed m-0">{currentTrack.description}</p>
               </div>
             ) : null}
-
-            {/* Controls (Shuffle, Previous, Play/Pause, Next, Repeat) */}
-            <div className="controls" style={{ marginBottom: '14px' }}>
-              <button
-                id="shuffleBtn"
-                title="শাফল"
-                className={isShuffle ? 'active-mode' : ''}
-                onClick={handleShuffleToggle}
-              >
-                <i className="fa-solid fa-shuffle"></i>
-              </button>
-              <button id="prevBtn" title="পূর্ববর্তী" onClick={handlePrev}>
-                <i className="fa-solid fa-backward-step"></i>
-              </button>
-              <button
-                id="playPauseBtn"
-                className="play-pause-btn"
-                title="প্লে/পজ"
-                onClick={handlePlayPause}
-              >
-                <i
-                  className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}
-                  id="playIcon"
-                />
-              </button>
-              <button id="nextBtn" title="পরবর্তী" onClick={handleNext}>
-                <i className="fa-solid fa-forward-step"></i>
-              </button>
-              <button
-                id="repeatBtn"
-                title="রিপিট"
-                className={repeatMode !== 'normal' ? 'active-mode' : ''}
-                onClick={handleRepeatToggle}
-              >
-                {repeatMode === 'repeat-one' ? (
-                  <i className="fa-solid fa-1"></i>
-                ) : (
-                  <i className="fa-solid fa-repeat"></i>
-                )}
-              </button>
-            </div>
 
             {/* Filter & Search */}
             <div className="filter-section">
@@ -2856,12 +3359,13 @@ export const RajTutorial: React.FC = () => {
                   value={currentFilter}
                   onChange={(e) => setCurrentFilter(e.target.value)}
                 >
-                  <option value="all">📁 সব ক্যাটাগরি ({videos.length})</option>
-                  {allVideoFolders.map((f) => {
+                  <option value="all">📁 সব ক্যাটাগরি ({visibleVideos.length})</option>
+                  {visibleVideoFolders.map((f) => {
                     const count = videos.filter((t) => t.folder === f).length;
+                    const isHidden = hiddenFolderNamesSet.has(f);
                     return (
                       <option key={f} value={f}>
-                        📁 {f} ({count})
+                        📁 {f} ({count}){effectiveAdminPrivilege && isHidden ? ' [হাইড]' : ''}
                       </option>
                     );
                   })}
@@ -2888,31 +3392,56 @@ export const RajTutorial: React.FC = () => {
               ) : (
                 Object.entries(groupedTracks).map(([folderName, tracks]) => {
                   const folderDesc = getFolderDescription(folderName);
+                  const folderObj = folders.find((f) => f.name === folderName);
+                  const isFolderHidden = Boolean(folderObj?.hiddenForUsers);
+                  const fItemForControls: FolderItem = folderObj || {
+                    id: folderName.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_'),
+                    name: folderName,
+                    description: folderDesc || '',
+                    hiddenForUsers: isFolderHidden,
+                  };
                   return (
                     <div key={folderName} className="mb-2">
                       <div className="category-heading flex items-center justify-between">
                         <span className="flex items-center gap-1.5 flex-1 min-w-0">
                           <i className="fa-solid fa-folder" style={{ color: '#00d2ff', marginRight: '4px' }}></i>
                           <span className="truncate">{folderName}</span>
-                          {hasAdminPrivilege && (
-                            <button
-                              type="button"
-                              className="btn-icon-action"
-                              style={{ padding: '2px 6px', fontSize: '11px', marginLeft: '6px' }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const fItem = folders.find((f) => f.name === folderName) || {
-                                  id: folderName.replace(/\s+/g, '_'),
-                                  name: folderName,
-                                  description: folderDesc || '',
-                                };
-                                handleStartEditFolder(fItem);
-                                setIsFolderModalOpen(true);
-                              }}
-                              title="ফোল্ডার নাম ও বিবরণ এডিট করুন"
-                            >
-                              <i className="fa-solid fa-pen text-[#00d2ff]"></i>
-                            </button>
+                          {effectiveAdminPrivilege && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-icon-action"
+                                style={{ padding: '2px 6px', fontSize: '11px', marginLeft: '4px' }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleStartEditFolder(fItemForControls);
+                                  setIsFolderModalOpen(true);
+                                }}
+                                title="ফোল্ডার নাম ও বিবরণ এডিট করুন"
+                              >
+                                <i className="fa-solid fa-pen text-[#00d2ff]"></i>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleToggleFolderVisibility(fItemForControls);
+                                }}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ml-1 shrink-0 ${
+                                  isFolderHidden
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/45 hover:bg-amber-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                                }`}
+                                title={
+                                  isFolderHidden
+                                    ? 'বর্তমানে হাইড করা আছে — সাধারণ ব্যবহারকারীরা দেখবে না (শো করতে ক্লিক করুন)'
+                                    : 'বর্তমানে শো করা আছে — সকল ব্যবহারকারী দেখবে (হাইড করতে ক্লিক করুন)'
+                                }
+                              >
+                                <i className={`fa-solid ${isFolderHidden ? 'fa-eye-slash' : 'fa-eye'} text-[9px]`}></i>
+                                <span>{isFolderHidden ? 'হাইড' : 'শো'}</span>
+                              </button>
+                            </>
                           )}
                         </span>
                         <span style={{ fontSize: '10px', color: '#888' }} className="flex-shrink-0">{tracks.length} টি ভিডিও</span>
@@ -2987,7 +3516,7 @@ export const RajTutorial: React.FC = () => {
                               )}
                             </div>
                             <div className="track-right">
-                              {isDriveTrack && !hasAdminPrivilege && (
+                              {isDriveTrack && !effectiveAdminPrivilege && (
                                 <span
                                   title="শুধুমাত্র অ্যাডমিন ও কো-অ্যাডমিন দেখতে পারবেন"
                                   className={`text-[10px] px-1.5 py-0.5 rounded flex items-center gap-1 ${
@@ -2998,7 +3527,7 @@ export const RajTutorial: React.FC = () => {
                                 </span>
                               )}
                               {/* Allowed for both Main Admin and Co-Admin */}
-                              {hasAdminPrivilege && (
+                              {effectiveAdminPrivilege && (
                                 <>
                                   <button
                                     type="button"
@@ -3095,7 +3624,7 @@ export const RajTutorial: React.FC = () => {
                         <span className="flex items-center gap-1.5 flex-1 min-w-0">
                           <i className="fa-solid fa-folder-open text-[#00d2ff] mr-1"></i>
                           <span className="truncate">বই ফোল্ডার: {folderName}</span>
-                          {hasAdminPrivilege && (
+                          {effectiveAdminPrivilege && (
                             <button
                               type="button"
                               className="btn-icon-action"
@@ -3226,7 +3755,7 @@ export const RajTutorial: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
                         <span>
-                          <strong>ড্রাইভ ফাইল সতর্কতা:</strong> বইটি ড্রাইভে অবশ্যই <u>'Anyone with the link can view'</u> হিসেবে শেয়ার থাকতে হবে। প্রিভিউ না আসলে <strong>'বিকল্প ডক্স'</strong> বা <strong>'ড্রাইভে খুলুন'</strong> চাপুন।
+                          প্রিভিউ না আসলে <strong>'বিকল্প ডক্স'</strong> বা <strong>'ড্রাইভে খুলুন'</strong> চাপুন।
                         </span>
                       </div>
                     </div>
@@ -3307,7 +3836,7 @@ export const RajTutorial: React.FC = () => {
                     )}
 
                     {/* Admin Edit & Delete Icons */}
-                    {hasAdminPrivilege && (
+                    {effectiveAdminPrivilege && (
                       <div className="flex items-center gap-1.5 bg-[#202038] px-3 py-1.5 rounded-full border border-white/10">
                         <button
                           type="button"
@@ -3359,30 +3888,18 @@ export const RajTutorial: React.FC = () => {
         {/* ==================== TAB 3: BILL BUILDER ==================== */}
         {activeTab === 'bill' && (
           <div className="pt-1">
-            <React.Suspense
-              fallback={
-                <div className="py-12 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
-              }
-            >
-              <MagicBillBuilder />
-            </React.Suspense>
+            <MagicBillBuilder />
           </div>
         )}
 
         {/* ==================== TAB 4: RECEIPT (AND STANDALONE KHOSRA) ==================== */}
         {(activeTab === 'receipt' || activeTab === 'drafts') && (
           <div className="pt-1">
-            <React.Suspense
-              fallback={
-                <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
-              }
-            >
-              {activeTab === 'receipt' ? (
-                <KhosraMoneyReceiptView />
-              ) : (
-                <KhosraNotepad standaloneMode={standaloneApp === 'khosra'} />
-              )}
-            </React.Suspense>
+            {activeTab === 'receipt' ? (
+              <KhosraMoneyReceiptView />
+            ) : (
+              <KhosraNotepad standaloneMode={standaloneApp === 'khosra'} />
+            )}
           </div>
         )}
 
@@ -3475,7 +3992,7 @@ export const RajTutorial: React.FC = () => {
                   <span>বন্ধ করুন</span>
                 </button>
 
-                {hasAdminPrivilege && (
+                {effectiveAdminPrivilege && (
                   <div className="absolute top-4 right-4 flex items-center gap-1.5">
                     <button
                       onClick={() => openEditContactModal(selectedContact)}
@@ -3484,7 +4001,7 @@ export const RajTutorial: React.FC = () => {
                     >
                       <i className="fa-solid fa-pen text-xs"></i>
                     </button>
-                    {isMainAdmin && (
+                    {effectiveMainAdmin && (
                       <button
                         onClick={() => handleDeleteContact(selectedContact)}
                         className="w-8 h-8 rounded-xl bg-red-500/20 hover:bg-red-500 hover:text-white text-red-300 flex items-center justify-center transition-all shadow"
@@ -3597,13 +4114,13 @@ export const RajTutorial: React.FC = () => {
                       <th className="p-3">মোবাইল</th>
                       <th className="p-3">ই-মেইল</th>
                       <th className="p-3">সোশ্যাল লিংক</th>
-                      {hasAdminPrivilege && <th className="p-3 text-right">অ্যাকশন</th>}
+                      {effectiveAdminPrivilege && <th className="p-3 text-right">অ্যাকশন</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
                     {sortedContacts.length === 0 ? (
                       <tr>
-                        <td colSpan={hasAdminPrivilege ? 6 : 5} className="p-4 text-center text-zinc-500">
+                        <td colSpan={effectiveAdminPrivilege ? 6 : 5} className="p-4 text-center text-zinc-500">
                           কোনো কন্টাক্ট পাওয়া যায়নি
                         </td>
                       </tr>
@@ -3665,7 +4182,7 @@ export const RajTutorial: React.FC = () => {
                               )}
                             </div>
                           </td>
-                          {hasAdminPrivilege && (
+                          {effectiveAdminPrivilege && (
                             <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
@@ -3675,7 +4192,7 @@ export const RajTutorial: React.FC = () => {
                                 >
                                   <i className="fa-solid fa-pen text-[10px]"></i>
                                 </button>
-                                {isMainAdmin && (
+                                {effectiveMainAdmin && (
                                   <button
                                     onClick={() => handleDeleteContact(c)}
                                     className="p-1.5 bg-red-500/20 text-red-300 hover:bg-red-500 hover:text-white rounded-lg transition-all"
@@ -3700,41 +4217,61 @@ export const RajTutorial: React.FC = () => {
         {/* ==================== TAB 5: GIMMICK MARKETPLACE ==================== */}
         {activeTab === 'gimmick' && (
           <div className="bg-[#141424] border border-[#00d2ff]/30 rounded-2xl p-3 sm:p-4 my-3">
-            <React.Suspense
-              fallback={
-                <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
+            <GimmickPage
+              hasAdminPrivilege={effectiveAdminPrivilege}
+              isMainAdmin={effectiveMainAdmin}
+              showToast={showToast}
+              workspaceToken={workspaceToken}
+              workspaceUserEmail={workspaceUserEmail}
+              isConnectingWorkspace={isConnectingWorkspace}
+              ensureWorkspaceToken={ensureWorkspaceToken}
+              onWorkspaceTokenInvalidated={resetWorkspaceToken}
+              getCachedToken={getWorkspaceAccessToken}
+              openAddSignal={gimmickAddSignal}
+              serverGimmicks={serverGimmicks}
+              onSyncGimmicks={(items) =>
+                syncCatalogCollection('gimmicks', items, 'raj_tutorial_gimmicks_v1')
               }
-            >
-              <GimmickPage
-                hasAdminPrivilege={hasAdminPrivilege}
-                isMainAdmin={isMainAdmin}
-                showToast={showToast}
-                workspaceToken={workspaceToken}
-                workspaceUserEmail={workspaceUserEmail}
-                isConnectingWorkspace={isConnectingWorkspace}
-                ensureWorkspaceToken={ensureWorkspaceToken}
-                onWorkspaceTokenInvalidated={resetWorkspaceToken}
-                getCachedToken={getWorkspaceAccessToken}
-                openAddSignal={gimmickAddSignal}
-              />
-            </React.Suspense>
+            />
+          </div>
+        )}
+
+        {/* ==================== TAB 6: PORTFOLIO ==================== */}
+        {activeTab === 'portfolio' && (
+          <div className="pt-1">
+            <PortfolioView />
+          </div>
+        )}
+
+        {/* ==================== TAB 7: BUSINESS PROPOSAL ==================== */}
+        {activeTab === 'business' && (
+          <div className="pt-1">
+            <BusinessProposalView />
+          </div>
+        )}
+
+        {/* ==================== TAB 8: BUDGET PROPOSAL ==================== */}
+        {activeTab === 'budget' && (
+          <div className="pt-1">
+            <BudgetProposalView />
           </div>
         )}
 
         {/* Social Media Links at Bottom */}
-        <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-col items-center gap-2">
-          <span className="text-[10px] text-zinc-400 font-medium tracking-wide">
+        <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-col items-center gap-2.5">
+          <span className="text-[11px] text-zinc-300 font-semibold tracking-wide">
             যোগাযোগ ও সোশ্যাল মিডিয়া
           </span>
-          <div className="flex items-center justify-center gap-2 flex-wrap">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2.5 flex-nowrap max-w-full">
             {SOCIAL_ITEMS.map((item) => (
               <a
                 key={item.name}
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs text-zinc-300 transition-all duration-200 bg-[#25253b] hover:scale-110 border border-white/10 ${item.color} shadow-sm`}
+                className="w-[30px] h-[30px] sm:w-9 sm:h-9 shrink-0 rounded-full bg-[#1e1e33] text-zinc-300 border border-white/10 flex items-center justify-center text-xs sm:text-sm transition-all duration-200 hover:bg-[#00d2ff] hover:text-[#0d0d17] hover:border-[#00d2ff] hover:-translate-y-0.5 hover:shadow-lg hover:shadow-cyan-500/25"
                 title={item.name}
+                aria-label={item.name}
               >
                 <i className={item.icon}></i>
               </a>
@@ -3747,19 +4284,21 @@ export const RajTutorial: React.FC = () => {
       {/* ========================== MODALS ============================ */}
       {/* ============================================================== */}
 
-      {/* Admin / Co-Admin Login Modal */}
+      {/* Admin / Co-Admin Login & First-Run Setup Modal */}
       {isLoginModalOpen && (
         <div className="modal-overlay" id="loginModal">
-          <div className="modal-card" style={{ maxWidth: '380px' }}>
+          <div className="modal-card" style={{ maxWidth: '395px' }}>
             <div className="modal-header">
               <h3>
-                <i className="fa-solid fa-user-shield text-[#00d2ff]"></i> এডমিন / কো-এডমিন লগইন
+                <i className="fa-solid fa-user-shield text-[#00d2ff]"></i>{' '}
+                {adminStatus.needsSetup ? 'এডমিন পাসওয়ার্ড সেটআপ' : 'এডমিন / কো-এডমিন লগইন'}
               </h3>
               <button
                 className="modal-close"
                 onClick={() => {
                   setIsLoginModalOpen(false);
                   setLoginError('');
+                  setSetupConfirmPassword('');
                 }}
               >
                 &times;
@@ -3768,9 +4307,15 @@ export const RajTutorial: React.FC = () => {
 
             <form onSubmit={handleLoginSubmit}>
               <div className="modal-body">
-                <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
-                  ভিডিও ও বই পরিচালনা করতে আপনার নির্দিষ্ট ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
-                </p>
+                {adminStatus.needsSetup ? (
+                  <div className="bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs px-3 py-2.5 rounded-xl mb-3 leading-relaxed">
+                    প্রথমবার ব্যবহারের জন্য মূল এডমিন (<strong>{adminStatus.adminEmail}</strong>)-এর পাসওয়ার্ড সেট করুন। একবার সেট করার পর এই পাসওয়ার্ড দিয়েই লগইন করতে পারবেন।
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
+                    ভিডিও ও বই পরিচালনা করতে আপনার নির্দিষ্ট ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
+                  </p>
+                )}
 
                 {loginError && (
                   <div className="bg-red-500/20 border border-red-500/50 text-red-300 text-xs px-3 py-2 rounded-lg mb-3 flex items-center gap-2">
@@ -3788,17 +4333,20 @@ export const RajTutorial: React.FC = () => {
                     className="form-control"
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="email@example.com"
+                    placeholder={adminStatus.adminEmail || OWNER_EMAIL}
+                    readOnly={adminStatus.needsSetup}
                     required
                   />
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="admin-password">পাসওয়ার্ড:</label>
+                  <label htmlFor="admin-password">
+                    {adminStatus.needsSetup ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর):' : 'পাসওয়ার্ড:'}
+                  </label>
                   <div className="relative flex items-center">
                     <input
                       id="admin-password"
-                      autoComplete="current-password"
+                      autoComplete={adminStatus.needsSetup ? 'new-password' : 'current-password'}
                       type={showPassword ? 'text' : 'password'}
                       className="form-control"
                       value={loginPassword}
@@ -3817,6 +4365,22 @@ export const RajTutorial: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {adminStatus.needsSetup && (
+                  <div className="form-group">
+                    <label htmlFor="admin-password-confirm">পাসওয়ার্ড নিশ্চিত করুন:</label>
+                    <input
+                      id="admin-password-confirm"
+                      autoComplete="new-password"
+                      type={showPassword ? 'text' : 'password'}
+                      className="form-control"
+                      value={setupConfirmPassword}
+                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                      placeholder="পুনরায় পাসওয়ার্ড দিন..."
+                      required
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="modal-footer">
@@ -3826,12 +4390,17 @@ export const RajTutorial: React.FC = () => {
                   onClick={() => {
                     setIsLoginModalOpen(false);
                     setLoginError('');
+                    setSetupConfirmPassword('');
                   }}
                 >
                   বাতিল
                 </button>
-                <button type="submit" className="btn-submit">
-                  লগইন করুন
+                <button type="submit" className="btn-submit" disabled={isSubmittingAuth}>
+                  {isSubmittingAuth
+                    ? 'যাচাই হচ্ছে...'
+                    : adminStatus.needsSetup
+                    ? 'সেটআপ ও লগইন'
+                    : 'লগইন করুন'}
                 </button>
               </div>
             </form>
@@ -3842,7 +4411,7 @@ export const RajTutorial: React.FC = () => {
       {/* Co-Admin Management Modal (Main Admin Only) */}
       {isMainAdmin && isCoAdminModalOpen && (
         <div className="modal-overlay" id="coAdminModal">
-          <div className="modal-card" style={{ maxWidth: '440px' }}>
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
               <h3>
                 <i className="fa-solid fa-users-gear text-purple-400"></i> কো-এডমিন পরিচালনা
@@ -3857,7 +4426,7 @@ export const RajTutorial: React.FC = () => {
 
             <div className="modal-body">
               <p className="text-[11px] text-zinc-300 mb-3 leading-relaxed">
-                কো-এডমিনের যাচাইকৃত Firebase অ্যাকাউন্টের ইমেইল যুক্ত করুন। প্রত্যেকে নিজস্ব পাসওয়ার্ড ব্যবহার করে লগইন করবেন।
+                কো-এডমিনের ইমেইল ও পাসওয়ার্ড সেট করুন। তারা উক্ত ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।
               </p>
 
               {coAdminFormError && (
@@ -3896,7 +4465,16 @@ export const RajTutorial: React.FC = () => {
                       required
                     />
                   </div>
-
+                  <div>
+                    <input
+                      type="password"
+                      className="form-control"
+                      placeholder="পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)..."
+                      value={newCoAdminPassword}
+                      onChange={(e) => setNewCoAdminPassword(e.target.value)}
+                      required
+                    />
+                  </div>
                 </div>
 
                 <button
@@ -4060,6 +4638,19 @@ export const RajTutorial: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button
+                            type="button"
+                            onClick={() => void handleToggleFolderVisibility(f)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                              f.hiddenForUsers
+                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/45 hover:bg-amber-500/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                            }`}
+                            title={f.hiddenForUsers ? 'শো করুন' : 'হাইড করুন'}
+                          >
+                            <i className={`fa-solid ${f.hiddenForUsers ? 'fa-eye-slash' : 'fa-eye'} text-[9px]`}></i>
+                            <span>{f.hiddenForUsers ? 'হাইড' : 'শো'}</span>
+                          </button>
+                          <button
                             className="btn-icon-action"
                             onClick={() => handleStartEditFolder(f)}
                             title="এডিট"
@@ -4096,7 +4687,7 @@ export const RajTutorial: React.FC = () => {
       )}
 
       {/* Add Video Modal (with YouTube / Facebook / Google Drive Support) */}
-      {hasAdminPrivilege && isAddTrackModalOpen && (
+      {effectiveAdminPrivilege && isAddTrackModalOpen && (
         <div className="modal-overlay" id="addTrackModal">
           <div className="modal-card">
             <div className="modal-header">
@@ -4368,7 +4959,7 @@ export const RajTutorial: React.FC = () => {
       {/* ============================================================== */}
 
       {/* Add Book Modal (Requirement 3) */}
-      {hasAdminPrivilege && isAddBookModalOpen && (
+      {effectiveAdminPrivilege && isAddBookModalOpen && (
         <div className="modal-overlay" id="addBookModal">
           <div className="modal-card">
             <div className="modal-header">
@@ -4825,7 +5416,7 @@ export const RajTutorial: React.FC = () => {
               <div className="flex items-center gap-1.5">
                 <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
                 <span>
-                  <strong>ড্রাইভ ফাইল সতর্কতা:</strong> বইটি ড্রাইভে অবশ্যই <u>'Anyone with the link can view'</u> হিসেবে শেয়ার থাকতে হবে। প্রিভিউ না আসলে উপরের <strong>'বিকল্প ডক্স ভিউয়ার'</strong> বাটন বা <strong>'ড্রাইভে খুলুন'</strong> ক্লিক করুন।
+                  প্রিভিউ না আসলে <strong>'বিকল্প ডক্স ভিউয়ার'</strong> বা <strong>'ড্রাইভে খুলুন'</strong> চাপুন।
                 </span>
               </div>
             </div>
@@ -5675,6 +6266,21 @@ export const RajTutorial: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Site-Wide Editable Texts Controller & Live Editor Modal */}
+      <SiteTextManager
+        scopeRef={playerScopeRef}
+        rules={siteTextRules}
+        isAdmin={effectiveAdminPrivilege}
+        isEditMode={isSiteTextEditMode}
+        onSetEditMode={setIsSiteTextEditMode}
+        isModalOpen={isSiteTextModalOpen}
+        onCloseModal={() => setIsSiteTextModalOpen(false)}
+        onSaveRules={async (nextRules) => {
+          setSiteTextRules(nextRules);
+          await syncCatalogCollection('site_texts', nextRules, 'raj_site_text_rules_v1');
+        }}
+        showToast={showToast}
+      />
     </div>
   );
 };

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { jsPDF } from 'jspdf';
 import { MoneyReceiptView } from './MoneyReceiptView';
+import { captureElementCanvas } from '../utils/pdfExport';
 import {
   formatImageUrl,
   getImageFallbackUrl,
@@ -652,7 +654,6 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
       boxEl.style.height = 'auto';
     }
     try {
-      const { captureElementCanvas } = await import('../utils/pdfExport');
       return await captureElementCanvas(el, { scale });
     } finally {
       if (layerEl && prevTransform !== undefined) layerEl.style.transform = prevTransform;
@@ -751,10 +752,7 @@ export const KhosraBillView: React.FC<KhosraBillProps> = ({ onNotify }) => {
         : 'A4 ল্যান্ডস্কেপ (পাশাপাশি ২টি) PDF তৈরি হচ্ছে, অপেক্ষা করুন...'
     );
     try {
-      const [{ jsPDF }, rawCanvas] = await Promise.all([
-        import('jspdf'),
-        captureBillCanvas(2.0),
-      ]);
+      const rawCanvas = await captureBillCanvas(2.0);
 
       const MAX_PDF_BYTES = 295 * 1024; // Strictly within 300 KB
 

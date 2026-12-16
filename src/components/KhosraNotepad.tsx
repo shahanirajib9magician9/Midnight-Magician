@@ -10,12 +10,8 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { formatImageUrl } from '../utils/urlHelper';
 
-const KhosraBillView = React.lazy(() =>
-  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraBillView }))
-);
-const KhosraMoneyReceiptView = React.lazy(() =>
-  import('./KhosraBillReceipt').then((m) => ({ default: m.KhosraMoneyReceiptView }))
-);
+import { saveElementAsA4Pdf } from '../utils/pdfExport';
+import { KhosraBillView, KhosraMoneyReceiptView } from './KhosraBillReceipt';
 
 export interface KhosraImageItem {
   id: string;
@@ -1029,7 +1025,6 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
         window.print();
         return;
       }
-      const { saveElementAsA4Pdf } = await import('../utils/pdfExport');
       await saveElementAsA4Pdf(element, {
         filename: `${(title.trim() || 'khosra_note').replace(/[^\w\u0980-\u09FF-]/g, '_')}.pdf`,
         marginMm: 10,
@@ -2128,14 +2123,10 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
       </div>
 
       {(activeSubTab === 'bill' || activeSubTab === 'receipt') && (
-        <React.Suspense
-          fallback={
-            <div className="py-10 text-center text-xs text-zinc-400">লোড হচ্ছে...</div>
-          }
-        >
+        <>
           {activeSubTab === 'bill' && <KhosraBillView onNotify={triggerToast} />}
           {activeSubTab === 'receipt' && <KhosraMoneyReceiptView />}
-        </React.Suspense>
+        </>
       )}
     </div>
   );

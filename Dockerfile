@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 WORKDIR /app
 
@@ -12,7 +12,8 @@ COPY . .
 # Build the application
 RUN npm run build
 
-# Expose port (Cloud Run defaults to 8080)
+# Configure production environment and Cloud Run port
+ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080
 

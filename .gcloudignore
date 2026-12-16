@@ -11,6 +11,7 @@ __pycache__/
 .git/
 .github/
 .aistudio/
+.data/
 .cache/
 
 # Build artifacts & temp directories

@@ -112,8 +112,15 @@ export const BooksPage: React.FC<BooksPageProps> = ({
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        const removedIds = new Set([
+          'midnight_magician_rajib',
+          'telepathic_sketchbook_rajib',
+          'pi_test_rajib',
+          '52_amazing_card_tricks',
+        ]);
         const list: Book[] = [];
         snapshot.forEach((docSnap) => {
+          if (removedIds.has(docSnap.id)) return;
           const d = docSnap.data();
           list.push({
             id: docSnap.id,
@@ -853,7 +860,7 @@ export const BooksPage: React.FC<BooksPageProps> = ({
                 <div className="flex items-center gap-2">
                   <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
                   <span>
-                    <strong>ড্রাইভ লিংক পরামর্শ:</strong> ড্রাইভে বইটির লিংক অবশ্যই <u>'Anyone with the link can view'</u> থাকতে হবে। প্রিভিউ না আসলে উপরের <strong>'বিকল্প ডক্স ভিউয়ার'</strong> বাটন বা <strong>'ড্রাইভে খুলুন'</strong> ক্লিক করুন।
+                    প্রিভিউ না আসলে <strong>'বিকল্প ডক্স ভিউয়ার'</strong> বা <strong>'ড্রাইভে খুলুন'</strong> চাপুন।
                   </span>
                 </div>
               </div>

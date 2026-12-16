@@ -20,6 +20,32 @@ class AppErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error) {
     console.warn('App recovered from render error:', error.message);
+    const msg = error?.message || '';
+    if (
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed') ||
+      msg.includes('error loading dynamically imported module')
+    ) {
+      const storageKey = 'eb_chunk_reload';
+      const last = Number(sessionStorage.getItem(storageKey) || 0);
+      if (Date.now() - last > 5000) {
+        sessionStorage.setItem(storageKey, String(Date.now()));
+        Promise.resolve()
+          .then(async () => {
+            if ('caches' in window) {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+            if ('serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map((r) => r.unregister()));
+            }
+          })
+          .finally(() => {
+            window.location.reload();
+          });
+      }
+    }
   }
 
   render() {
@@ -36,7 +62,19 @@ class AppErrorBoundary extends React.Component<
             </p>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                try {
+                  if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map((k) => caches.delete(k)));
+                  }
+                  if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.map((r) => r.unregister()));
+                  }
+                } catch {
+                  // ignore
+                }
                 this.setState({ hasError: false });
                 window.location.reload();
               }}

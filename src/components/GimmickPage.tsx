@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import {
   db,
+  adminAuth,
   handleFirestoreError,
   OperationType,
   clearWorkspaceAccessToken,
@@ -43,6 +44,8 @@ interface GimmickPageProps {
   getCachedToken: () => string | null;
   openAddSignal?: number;
   onCountChange?: (count: number) => void;
+  serverGimmicks?: GimmickProduct[] | null;
+  onSyncGimmicks?: (items: GimmickProduct[]) => Promise<void>;
 }
 
 function formatPriceLabel(price: string): string {
@@ -75,6 +78,8 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
   getCachedToken,
   openAddSignal = 0,
   onCountChange,
+  serverGimmicks = null,
+  onSyncGimmicks,
 }) => {
   const [gimmicks, setGimmicks] = useState<GimmickProduct[]>(() => {
     try {
@@ -85,6 +90,19 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
     }
     return [];
   });
+  const serverLockedRef = useRef(false);
+
+  useEffect(() => {
+    if (Array.isArray(serverGimmicks)) {
+      serverLockedRef.current = true;
+      setGimmicks(serverGimmicks);
+      try {
+        localStorage.setItem('raj_tutorial_gimmicks_v1', JSON.stringify(serverGimmicks));
+      } catch {
+        // ignore
+      }
+    }
+  }, [serverGimmicks]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGimmick, setSelectedGimmick] = useState<GimmickProduct | null>(null);
@@ -121,6 +139,7 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        if (serverLockedRef.current) return;
         const list: GimmickProduct[] = [];
         snapshot.forEach((docSnap) => {
           const d = docSnap.data();
@@ -175,6 +194,10 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
   }, [gimmicks, searchQuery]);
 
   const openAddModal = () => {
+    if (!hasAdminPrivilege) {
+      showToast('শুধুমাত্র অ্যাডমিন ও কো-এডমিন নতুন পণ্য যোগ করতে পারবেন।');
+      return;
+    }
     setEditingGimmickId(null);
     setFormName('');
     setFormPrice('');
@@ -188,6 +211,10 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
   };
 
   const openEditModal = (item: GimmickProduct) => {
+    if (!hasAdminPrivilege) {
+      showToast('শুধুমাত্র অ্যাডমিন ও কো-এডমিন পণ্য এডিট করতে পারবেন।');
+      return;
+    }
     setEditingGimmickId(item.id);
     setFormName(item.name);
     setFormPrice(item.price);
@@ -262,6 +289,10 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
 
   const handleSaveGimmick = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasAdminPrivilege) {
+      showToast('শুধুমাত্র অ্যাডমিন ও কো-এডমিন পণ্য সংরক্ষণ করতে পারবেন।');
+      return;
+    }
     const name = formName.trim();
     const price = formPrice.trim();
     const whatsappNumber = formWhatsapp.trim();
@@ -290,31 +321,36 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
     };
 
     try {
-      await setDoc(
-        doc(db, 'drafts', docId),
-        {
-          title: name.slice(0, 200),
-          content: formDescription.trim().slice(0, 4000),
-          backgroundStyle: '__gimmick__',
-          updatedAt: createdAt.slice(0, 100),
-          ...payload,
-        },
-        { merge: true }
-      );
       const savedItem: GimmickProduct = { id: docId, ...payload };
+      const exists = gimmicks.some((g) => g.id === docId);
+      const next = exists
+        ? gimmicks.map((g) => (g.id === docId ? savedItem : g))
+        : [savedItem, ...gimmicks];
 
-      setGimmicks((prev) => {
-        const exists = prev.some((g) => g.id === docId);
-        const next = exists
-          ? prev.map((g) => (g.id === docId ? savedItem : g))
-          : [savedItem, ...prev];
-        try {
-          localStorage.setItem('raj_tutorial_gimmicks_v1', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
+      if (onSyncGimmicks) {
+        await onSyncGimmicks(next);
+      }
+
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'drafts', docId),
+          {
+            title: name.slice(0, 200),
+            content: formDescription.trim().slice(0, 4000),
+            backgroundStyle: '__gimmick__',
+            updatedAt: createdAt.slice(0, 100),
+            ...payload,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+
+      setGimmicks(next);
+      try {
+        localStorage.setItem('raj_tutorial_gimmicks_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
 
       if (selectedGimmick?.id === docId) {
         setSelectedGimmick(savedItem);
@@ -322,9 +358,8 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
 
       setIsFormModalOpen(false);
       showToast(editingGimmickId ? 'গিমিক তথ্য আপডেট হয়েছে!' : `"${name}" বিক্রয়ের জন্য যুক্ত হয়েছে!`);
-    } catch (error) {
+    } catch {
       showToast('পণ্য সংরক্ষণ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
-      handleFirestoreError(error, OperationType.WRITE, `drafts/${docId}`);
     } finally {
       setIsSaving(false);
     }
@@ -335,24 +370,26 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
     setIsDeleting(true);
     const target = gimmickToDelete;
     try {
-      await deleteDoc(doc(db, 'drafts', target.id));
-      setGimmicks((prev) => {
-        const next = prev.filter((g) => g.id !== target.id);
-        try {
-          localStorage.setItem('raj_tutorial_gimmicks_v1', JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
+      const next = gimmicks.filter((g) => g.id !== target.id);
+      if (onSyncGimmicks) {
+        await onSyncGimmicks(next);
+      }
+      if (adminAuth.currentUser) {
+        await deleteDoc(doc(db, 'drafts', target.id)).catch(() => {});
+      }
+      setGimmicks(next);
+      try {
+        localStorage.setItem('raj_tutorial_gimmicks_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
       if (selectedGimmick?.id === target.id) {
         setSelectedGimmick(null);
       }
       setGimmickToDelete(null);
       showToast('গিমিক পণ্যটি সফলভাবে মুছে ফেলা হয়েছে।');
-    } catch (error) {
+    } catch {
       showToast('গিমিক মুছে ফেলতে সমস্যা হয়েছে।');
-      handleFirestoreError(error, OperationType.DELETE, `drafts/${target.id}`);
     } finally {
       setIsDeleting(false);
     }
@@ -552,7 +589,9 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
                 <p className="text-xs text-zinc-300 font-semibold">
                   {searchQuery
                     ? `"${searchQuery}" নামে কোনো গিমিক পাওয়া যায়নি।`
-                    : 'এখনো কোনো গিমিক পণ্য যোগ করা হয়নি। উপরের + বাটন থেকে নতুন পণ্য যোগ করুন।'}
+                    : hasAdminPrivilege
+                    ? 'এখনো কোনো গিমিক পণ্য যোগ করা হয়নি। উপরের + বাটন থেকে নতুন পণ্য যোগ করুন।'
+                    : 'বর্তমানে কোনো গিমিক পণ্য পাওয়া যায়নি।'}
                 </p>
               </div>
             ) : (
@@ -627,7 +666,7 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
       )}
 
       {/* ==================== ADD / EDIT GIMMICK MODAL ==================== */}
-      {isFormModalOpen && (
+      {hasAdminPrivilege && isFormModalOpen && (
         <div className="modal-overlay" onClick={() => !isSaving && setIsFormModalOpen(false)}>
           <div className="modal-card max-w-md max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
