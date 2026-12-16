@@ -19,7 +19,8 @@ export type CatalogCollectionName =
   | 'book_folders'
   | 'contacts'
   | 'gimmicks'
-  | 'site_texts';
+  | 'site_texts'
+  | 'home_tabs';
 
 export interface CatalogItemRecord {
   id: string;
@@ -37,6 +38,7 @@ interface AdminStoreData {
     contacts: CatalogItemRecord[] | null;
     gimmicks: CatalogItemRecord[] | null;
     site_texts: CatalogItemRecord[] | null;
+    home_tabs: CatalogItemRecord[] | null;
   };
 }
 
@@ -119,6 +121,7 @@ function createEmptyStore(): AdminStoreData {
       contacts: null,
       gimmicks: null,
       site_texts: null,
+      home_tabs: null,
     },
   };
 }
@@ -138,6 +141,7 @@ async function readStore(): Promise<AdminStoreData> {
         contacts: Array.isArray(parsed.catalog?.contacts) ? parsed.catalog.contacts : null,
         gimmicks: Array.isArray(parsed.catalog?.gimmicks) ? parsed.catalog.gimmicks : null,
         site_texts: Array.isArray(parsed.catalog?.site_texts) ? parsed.catalog.site_texts : null,
+        home_tabs: Array.isArray(parsed.catalog?.home_tabs) ? parsed.catalog.home_tabs : null,
       },
     };
   } catch {

@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  clampFontSize,
+  RichFormattedText,
+  sanitizeHexColor,
+  sanitizeTextAlign,
+  sanitizeTextStyleConfig,
+  stripRichTextTokens,
+  TextStyleConfig,
+} from '../utils/richTextFormatting';
+import { CatalogSyncInfo, SyncStatusBadge, TextStyleToolbar } from './RichTextEditorField';
 
 export interface SiteTextRule {
   id: string;
   original: string;
   replacement: string;
+  style?: TextStyleConfig;
   updatedAt?: string;
 }
 
@@ -16,10 +27,32 @@ interface SiteTextManagerProps {
   isModalOpen: boolean;
   onCloseModal: () => void;
   onSaveRules: (nextRules: SiteTextRule[]) => Promise<void> | void;
+  syncInfo?: CatalogSyncInfo;
   showToast: (msg: string) => void;
 }
 
-const SKIP_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE']);
+interface SavedInlineStyle {
+  fontWeight: string;
+  fontWeightPriority: string;
+  color: string;
+  colorPriority: string;
+  fontSize: string;
+  fontSizePriority: string;
+  textAlign: string;
+  textAlignPriority: string;
+}
+
+const SKIP_TAGS = new Set([
+  'INPUT',
+  'TEXTAREA',
+  'SELECT',
+  'OPTION',
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'CODE',
+  'PRE',
+]);
 
 function shouldSkipNode(node: Node): boolean {
   let el: HTMLElement | null = node.parentElement;
@@ -56,6 +89,11 @@ function preserveWhitespaceReplace(rawValue: string, nextTrimmed: string): strin
   return `${leading}${nextTrimmed}${trailing}`;
 }
 
+function hasAnyStyle(style?: TextStyleConfig): boolean {
+  if (!style) return false;
+  return Boolean(style.bold || style.color || style.fontSize || style.align);
+}
+
 export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   scopeRef,
   rules,
@@ -65,19 +103,25 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   isModalOpen,
   onCloseModal,
   onSaveRules,
+  syncInfo,
   showToast,
 }) => {
   const originalTextMapRef = useRef<WeakMap<Text, string>>(new WeakMap());
+  const prevInlineStyleRef = useRef<WeakMap<HTMLElement, SavedInlineStyle>>(new WeakMap());
+  const styledElementsRef = useRef<Set<HTMLElement>>(new Set());
   const isApplyingRef = useRef(false);
 
   // Inline click-to-edit modal state
   const [inlineOriginal, setInlineOriginal] = useState<string | null>(null);
   const [inlineReplacement, setInlineReplacement] = useState('');
+  const [inlineStyle, setInlineStyle] = useState<TextStyleConfig>({});
+  const [inlineDefaultPx, setInlineDefaultPx] = useState<number>(14);
 
   // Manager modal states
   const [manualOriginal, setManualOriginal] = useState('');
   const [manualReplacement, setManualReplacement] = useState('');
-  const [scannedTexts, setScannedTexts] = useState<string[]>([]);
+  const [manualStyle, setManualStyle] = useState<TextStyleConfig>({});
+  const [scannedTexts, setScannedTexts] = useState<{ text: string; fontSizePx: number }[]>([]);
   const [modalSearch, setModalSearch] = useState('');
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -96,21 +140,37 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   const reverseReplacementSet = useMemo(() => {
     const set = new Set<string>();
     rules.forEach((r) => {
-      if (r.replacement.trim()) set.add(r.replacement.trim());
+      const plain = stripRichTextTokens(r.replacement).trim();
+      if (plain) set.add(plain);
     });
     return set;
   }, [rules]);
 
-  // Apply text overrides cleanly to text nodes without touching innerHTML
+  // Apply text overrides and font styles cleanly without touching innerHTML or detaching React Text nodes
   useEffect(() => {
     const root = scopeRef.current;
     if (!root) return;
+
+    const restoreProp = (
+      el: HTMLElement,
+      prop: 'font-weight' | 'color' | 'font-size' | 'text-align',
+      prevVal: string,
+      prevPriority: string
+    ) => {
+      if (prevVal) {
+        el.style.setProperty(prop, prevVal, prevPriority);
+      } else {
+        el.style.removeProperty(prop);
+      }
+    };
 
     const applyOverrides = () => {
       if (isApplyingRef.current) return;
       isApplyingRef.current = true;
       try {
         const nodes = collectTextNodes(root);
+        const activeStyledEls = new Set<HTMLElement>();
+
         for (const node of nodes) {
           const raw = node.nodeValue || '';
           const trimmed = raw.trim();
@@ -122,18 +182,88 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
             originalTextMapRef.current.set(node, knownOriginal);
           } else {
             const activeRule = rulesMap.get(knownOriginal);
-            const expectedText = activeRule ? activeRule.replacement.trim() : knownOriginal;
-            if (trimmed !== expectedText && trimmed !== knownOriginal && !reverseReplacementSet.has(trimmed)) {
-              // React updated this node dynamically
+            const expectedText = activeRule
+              ? stripRichTextTokens(activeRule.replacement).trim()
+              : knownOriginal;
+            if (
+              trimmed !== expectedText &&
+              trimmed !== knownOriginal &&
+              !reverseReplacementSet.has(trimmed)
+            ) {
               knownOriginal = trimmed;
               originalTextMapRef.current.set(node, knownOriginal);
             }
           }
 
           const rule = rulesMap.get(knownOriginal);
-          const targetTrimmed = rule ? rule.replacement.trim() : knownOriginal;
+          const targetTrimmed = rule
+            ? stripRichTextTokens(rule.replacement).trim()
+            : knownOriginal;
           if (trimmed !== targetTrimmed) {
             node.nodeValue = preserveWhitespaceReplace(raw, targetTrimmed);
+          }
+
+          const parentEl = node.parentElement;
+          const cleanStyle = sanitizeTextStyleConfig(rule?.style);
+          if (parentEl && cleanStyle) {
+            if (!prevInlineStyleRef.current.has(parentEl)) {
+              prevInlineStyleRef.current.set(parentEl, {
+                fontWeight: parentEl.style.getPropertyValue('font-weight'),
+                fontWeightPriority: parentEl.style.getPropertyPriority('font-weight'),
+                color: parentEl.style.getPropertyValue('color'),
+                colorPriority: parentEl.style.getPropertyPriority('color'),
+                fontSize: parentEl.style.getPropertyValue('font-size'),
+                fontSizePriority: parentEl.style.getPropertyPriority('font-size'),
+                textAlign: parentEl.style.getPropertyValue('text-align'),
+                textAlignPriority: parentEl.style.getPropertyPriority('text-align'),
+              });
+            }
+            const prev = prevInlineStyleRef.current.get(parentEl)!;
+            if (cleanStyle.bold === 'bold') {
+              parentEl.style.setProperty('font-weight', '700', 'important');
+            } else if (cleanStyle.bold === 'normal') {
+              parentEl.style.setProperty('font-weight', '400', 'important');
+            } else {
+              restoreProp(parentEl, 'font-weight', prev.fontWeight, prev.fontWeightPriority);
+            }
+
+            const validColor = sanitizeHexColor(cleanStyle.color);
+            if (validColor) {
+              parentEl.style.setProperty('color', validColor, 'important');
+            } else {
+              restoreProp(parentEl, 'color', prev.color, prev.colorPriority);
+            }
+
+            const validSize = clampFontSize(cleanStyle.fontSize);
+            if (validSize) {
+              parentEl.style.setProperty('font-size', `${validSize}px`, 'important');
+            } else {
+              restoreProp(parentEl, 'font-size', prev.fontSize, prev.fontSizePriority);
+            }
+
+            const validAlign = sanitizeTextAlign(cleanStyle.align);
+            if (validAlign) {
+              parentEl.style.setProperty('text-align', validAlign, 'important');
+            } else {
+              restoreProp(parentEl, 'text-align', prev.textAlign, prev.textAlignPriority);
+            }
+
+            styledElementsRef.current.add(parentEl);
+            activeStyledEls.add(parentEl);
+          }
+        }
+
+        // Restore any elements whose style rule was removed or reset
+        for (const el of Array.from(styledElementsRef.current)) {
+          if (!activeStyledEls.has(el)) {
+            const prev = prevInlineStyleRef.current.get(el);
+            if (prev) {
+              restoreProp(el, 'font-weight', prev.fontWeight, prev.fontWeightPriority);
+              restoreProp(el, 'color', prev.color, prev.colorPriority);
+              restoreProp(el, 'font-size', prev.fontSize, prev.fontSizePriority);
+              restoreProp(el, 'text-align', prev.textAlign, prev.textAlignPriority);
+            }
+            styledElementsRef.current.delete(el);
           }
         }
       } finally {
@@ -174,23 +304,34 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
       e.preventDefault();
       e.stopPropagation();
 
-      // Collect direct text nodes inside clicked element first, or fallback to first non-empty descendant text node
       const nodes = collectTextNodes(target);
       if (nodes.length === 0) {
         showToast('এই অংশে সম্পাদনাযোগ্য টেক্সট পাওয়া যায়নি। অন্য লেখার ওপর ক্লিক করুন।');
         return;
       }
 
-      // Prefer a direct child text node if available, else join distinct short texts or pick first leaf
       const directNode = Array.from(target.childNodes).find(
         (n): n is Text => n.nodeType === Node.TEXT_NODE && Boolean(n.nodeValue?.trim())
       );
       const pickedNode = directNode || nodes[0];
-      const knownOriginal = originalTextMapRef.current.get(pickedNode) || (pickedNode.nodeValue || '').trim();
+      const knownOriginal =
+        originalTextMapRef.current.get(pickedNode) || (pickedNode.nodeValue || '').trim();
       const existingRule = rulesMap.get(knownOriginal);
 
+      let computedSize = 14;
+      const parentEl = pickedNode.parentElement;
+      if (parentEl) {
+        const cs = window.getComputedStyle(parentEl);
+        const parsed = Math.round(parseFloat(cs.fontSize));
+        if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 48) {
+          computedSize = parsed;
+        }
+      }
+
+      setInlineDefaultPx(computedSize);
       setInlineOriginal(knownOriginal);
       setInlineReplacement(existingRule ? existingRule.replacement : (pickedNode.nodeValue || '').trim());
+      setInlineStyle(existingRule?.style ? { ...existingRule.style } : {});
     };
 
     root.addEventListener('click', handleCaptureClick, true);
@@ -204,12 +345,19 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
     if (!root) return;
     const nodes = collectTextNodes(root);
     const seen = new Set<string>();
-    const list: string[] = [];
+    const list: { text: string; fontSizePx: number }[] = [];
     for (const node of nodes) {
       const orig = originalTextMapRef.current.get(node) || (node.nodeValue || '').trim();
       if (!orig || orig.length > 500 || seen.has(orig)) continue;
       seen.add(orig);
-      list.push(orig);
+      let fontSizePx = 14;
+      if (node.parentElement) {
+        const parsed = Math.round(parseFloat(window.getComputedStyle(node.parentElement).fontSize));
+        if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 48) {
+          fontSizePx = parsed;
+        }
+      }
+      list.push({ text: orig, fontSizePx });
     }
     setScannedTexts(list);
   };
@@ -220,33 +368,49 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
     }
   }, [isModalOpen]);
 
-  const upsertRule = async (originalText: string, replacementText: string) => {
+  const upsertRule = async (
+    originalText: string,
+    replacementText: string,
+    styleInput?: TextStyleConfig
+  ) => {
     const orig = originalText.trim();
     const repl = replacementText;
+    const cleanStyle = sanitizeTextStyleConfig(styleInput);
     if (!orig) return;
     setIsSaving(true);
     try {
       const existing = rules.find((r) => r.original.trim() === orig);
+      const isUnchangedText = repl.trim() === orig || repl.trim() === '';
       let next: SiteTextRule[];
-      if (repl.trim() === orig || repl.trim() === '') {
+      if (isUnchangedText && !hasAnyStyle(cleanStyle)) {
         next = rules.filter((r) => r.original.trim() !== orig);
-      } else if (existing) {
-        next = rules.map((r) =>
-          r.id === existing.id
-            ? { ...r, replacement: repl, updatedAt: new Date().toLocaleDateString('bn-BD') }
-            : r
-        );
       } else {
-        const newRule: SiteTextRule = {
-          id: `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          original: orig,
-          replacement: repl,
-          updatedAt: new Date().toLocaleDateString('bn-BD'),
-        };
-        next = [newRule, ...rules];
+        const finalRepl = repl.trim() === '' ? orig : repl;
+        if (existing) {
+          next = rules.map((r) =>
+            r.id === existing.id
+              ? {
+                  id: r.id,
+                  original: r.original,
+                  replacement: finalRepl,
+                  ...(cleanStyle ? { style: cleanStyle } : {}),
+                  updatedAt: new Date().toLocaleDateString('bn-BD'),
+                }
+              : r
+          );
+        } else {
+          const newRule: SiteTextRule = {
+            id: `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            original: orig,
+            replacement: finalRepl,
+            ...(cleanStyle ? { style: cleanStyle } : {}),
+            updatedAt: new Date().toLocaleDateString('bn-BD'),
+          };
+          next = [newRule, ...rules];
+        }
       }
       await onSaveRules(next);
-      showToast('ওয়েবসাইটের টেক্সট সফলভাবে আপডেট হয়েছে!');
+      showToast('ওয়েবসাইটের টেক্সট ও ফরম্যাট সফলভাবে আপডেট হয়েছে!');
     } finally {
       setIsSaving(false);
     }
@@ -266,9 +430,9 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   const filteredScanned = useMemo(() => {
     const q = modalSearch.trim().toLowerCase();
     if (!q) return scannedTexts;
-    return scannedTexts.filter((t) => {
-      const mapped = rulesMap.get(t)?.replacement || '';
-      return t.toLowerCase().includes(q) || mapped.toLowerCase().includes(q);
+    return scannedTexts.filter(({ text }) => {
+      const mapped = rulesMap.get(text)?.replacement || '';
+      return text.toLowerCase().includes(q) || mapped.toLowerCase().includes(q);
     });
   }, [scannedTexts, modalSearch, rulesMap]);
 
@@ -301,10 +465,13 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
       {/* Inline Single-Text Edit Popup */}
       {inlineOriginal !== null && (
         <div data-site-editor-ui="true" className="modal-overlay" style={{ zIndex: 10010 }}>
-          <div className="modal-card" style={{ maxWidth: '460px' }}>
-            <div className="modal-header">
+          <div
+            className="modal-card flex flex-col !overflow-hidden"
+            style={{ maxWidth: '510px', maxHeight: '90vh' }}
+          >
+            <div className="modal-header shrink-0 !mb-2">
               <h3>
-                <i className="fa-solid fa-pen-nib text-amber-400"></i> টেক্সট এডিট করুন
+                <i className="fa-solid fa-pen-nib text-amber-400"></i> টেক্সট ও স্টাইল এডিট করুন
               </h3>
               <button
                 type="button"
@@ -314,23 +481,52 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                 &times;
               </button>
             </div>
-            <div className="modal-body space-y-3">
+
+            {/* Frozen Formatting Toolbar & Sync Status */}
+            <div className="shrink-0 pb-2.5 mb-2.5 border-b border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-bold text-zinc-300">
+                  ফরম্যাটিং (বোল্ড, রঙ, সাইজ ও অ্যালাইনমেন্ট):
+                </span>
+                <SyncStatusBadge syncInfo={syncInfo} compact />
+              </div>
+              <TextStyleToolbar
+                styleConfig={inlineStyle}
+                onChangeStyle={setInlineStyle}
+                defaultFontSizePx={inlineDefaultPx}
+                compact
+              />
+            </div>
+
+            <div className="modal-body flex-1 overflow-y-auto min-h-0 pr-1 space-y-3 !mb-3">
               <div className="bg-[#10101c] border border-white/10 rounded-xl p-2.5 text-xs text-zinc-400">
                 <div className="text-[10px] font-bold text-zinc-500 mb-1">মূল টেক্সট:</div>
-                <div className="text-zinc-200 break-words">{inlineOriginal}</div>
+                <div className="text-zinc-200 break-words whitespace-pre-wrap">{inlineOriginal}</div>
               </div>
+
               <div className="form-group">
                 <label>নতুন টেক্সট লিখুন:</label>
                 <textarea
                   className="form-control"
-                  rows={3}
+                  rows={4}
                   value={inlineReplacement}
                   onChange={(e) => setInlineReplacement(e.target.value)}
+                  style={{
+                    fontWeight:
+                      inlineStyle.bold === 'bold'
+                        ? 700
+                        : inlineStyle.bold === 'normal'
+                          ? 400
+                          : undefined,
+                    color: inlineStyle.color || undefined,
+                    fontSize: inlineStyle.fontSize ? `${inlineStyle.fontSize}px` : undefined,
+                    textAlign: inlineStyle.align || undefined,
+                  }}
                   autoFocus
                 />
               </div>
             </div>
-            <div className="modal-footer justify-between">
+            <div className="modal-footer shrink-0 justify-between">
               <button
                 type="button"
                 className="btn-cancel"
@@ -338,7 +534,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                 onClick={async () => {
                   const target = inlineOriginal;
                   setInlineOriginal(null);
-                  await upsertRule(target, target);
+                  await upsertRule(target, target, {});
                 }}
               >
                 রিসেট করুন
@@ -358,8 +554,9 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                   onClick={async () => {
                     const target = inlineOriginal;
                     const nextVal = inlineReplacement;
+                    const nextStyle = inlineStyle;
                     setInlineOriginal(null);
-                    await upsertRule(target, nextVal);
+                    await upsertRule(target, nextVal, nextStyle);
                   }}
                 >
                   {isSaving ? 'সংরক্ষণ হচ্ছে...' : 'সংরক্ষণ করুন'}
@@ -373,8 +570,11 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
       {/* Full Website Text Editor Modal */}
       {isModalOpen && (
         <div data-site-editor-ui="true" className="modal-overlay" style={{ zIndex: 10005 }}>
-          <div className="modal-card" style={{ maxWidth: '580px' }}>
-            <div className="modal-header">
+          <div
+            className="modal-card flex flex-col !overflow-hidden"
+            style={{ maxWidth: '620px', maxHeight: '92vh' }}
+          >
+            <div className="modal-header shrink-0 !mb-2">
               <h3>
                 <i className="fa-solid fa-pen-to-square text-amber-400"></i> ওয়েবসাইটের সকল টেক্সট এডিট
               </h3>
@@ -383,15 +583,30 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
               </button>
             </div>
 
-            <div className="modal-body space-y-4">
+            {/* Frozen Formatting Toolbar & Sync Status */}
+            <div className="shrink-0 pb-2.5 mb-2.5 border-b border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-bold text-zinc-300">
+                  ফরম্যাটিং টুলবার (উপরে ফিক্সড):
+                </span>
+                <SyncStatusBadge syncInfo={syncInfo} compact />
+              </div>
+              <TextStyleToolbar
+                styleConfig={manualStyle}
+                onChangeStyle={setManualStyle}
+                compact
+              />
+            </div>
+
+            <div className="modal-body flex-1 overflow-y-auto min-h-0 pr-1 space-y-4 !mb-3">
               {/* Toggle Live Click-to-Edit Mode */}
               <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-3 flex items-center justify-between gap-3 flex-wrap">
                 <div className="space-y-0.5 flex-1 min-w-[200px]">
                   <div className="text-xs font-bold text-amber-300">
-                    সরাসরি পেজে ক্লিক করে টেক্সট এডিট করুন
+                    সরাসরি পেজে ক্লিক করে টেক্সট ও স্টাইল এডিট করুন
                   </div>
                   <div className="text-[11px] text-zinc-300 leading-snug">
-                    চালু করে যেকোনো ট্যাবে গিয়ে লেখার ওপর ক্লিক করলেই সাথে সাথে পরিবর্তন করা যাবে।
+                    চালু করে যেকোনো ট্যাবে গিয়ে লেখার ওপর ক্লিক করলেই লেখা, বোল্ড/আনবোল্ড, রঙ, সাইজ ও অ্যালাইনমেন্ট পরিবর্তন করা যাবে।
                   </div>
                 </div>
                 <button
@@ -416,7 +631,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
               {/* Manual Add / Edit Form */}
               <div className="bg-[#1b1b2e] border border-white/10 rounded-xl p-3 space-y-2.5">
                 <div className="text-xs font-bold text-[#00d2ff]">
-                  {editingRuleId ? 'সংরক্ষিত টেক্সট পরিবর্তন করুন' : 'যেকোনো টেক্সট পরিবর্তন করুন'}
+                  {editingRuleId ? 'সংরক্ষিত টেক্সট ও স্টাইল পরিবর্তন করুন' : 'যেকোনো টেক্সট পরিবর্তন করুন'}
                 </div>
                 <div className="form-group mb-1">
                   <label>বর্তমান / মূল টেক্সট:</label>
@@ -433,9 +648,20 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                   <textarea
                     className="form-control"
                     rows={2}
-                    placeholder="নতুন যা দেখাতে চান তা লিখুন..."
+                    placeholder="নতুন যা দেখাতে চান তা লিখুন (শুধু স্টাইল বদলাতে চাইলে আগের টেক্সটও রাখতে পারেন)..."
                     value={manualReplacement}
                     onChange={(e) => setManualReplacement(e.target.value)}
+                    style={{
+                      fontWeight:
+                        manualStyle.bold === 'bold'
+                          ? 700
+                          : manualStyle.bold === 'normal'
+                            ? 400
+                            : undefined,
+                      color: manualStyle.color || undefined,
+                      fontSize: manualStyle.fontSize ? `${manualStyle.fontSize}px` : undefined,
+                      textAlign: manualStyle.align || undefined,
+                    }}
                   />
                 </div>
                 <div className="flex items-center gap-2 justify-end">
@@ -447,6 +673,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                         setEditingRuleId(null);
                         setManualOriginal('');
                         setManualReplacement('');
+                        setManualStyle({});
                       }}
                     >
                       বাতিল
@@ -457,10 +684,15 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                     className="btn-submit"
                     disabled={isSaving || !manualOriginal.trim()}
                     onClick={async () => {
-                      await upsertRule(manualOriginal, manualReplacement);
+                      await upsertRule(
+                        manualOriginal,
+                        manualReplacement.trim() ? manualReplacement : manualOriginal,
+                        manualStyle
+                      );
                       setEditingRuleId(null);
                       setManualOriginal('');
                       setManualReplacement('');
+                      setManualStyle({});
                       scanCurrentPageTexts();
                     }}
                   >
@@ -486,8 +718,24 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                             {r.original}
                           </div>
                           <div className="text-xs text-white font-semibold break-words">
-                            {r.replacement}
+                            <RichFormattedText text={r.replacement} baseStyle={r.style} />
                           </div>
+                          {hasAnyStyle(r.style) && (
+                            <div className="text-[10px] text-cyan-300/80 flex items-center gap-2 flex-wrap">
+                              {r.style?.bold === 'bold' && <span>বোল্ড</span>}
+                              {r.style?.bold === 'normal' && <span>আনবোল্ড</span>}
+                              {r.style?.fontSize && <span>{r.style.fontSize}px</span>}
+                              {r.style?.color && (
+                                <span className="inline-flex items-center gap-1">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full inline-block border border-white/40"
+                                    style={{ backgroundColor: r.style.color }}
+                                  />
+                                  {r.style.color}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
@@ -498,6 +746,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                               setEditingRuleId(r.id);
                               setManualOriginal(r.original);
                               setManualReplacement(r.replacement);
+                              setManualStyle(r.style ? { ...r.style } : {});
                             }}
                           >
                             <i className="fa-solid fa-pen text-[#00d2ff]"></i>
@@ -539,7 +788,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                   onChange={(e) => setModalSearch(e.target.value)}
                 />
                 <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                  {filteredScanned.map((text, idx) => {
+                  {filteredScanned.map(({ text, fontSizePx }, idx) => {
                     const rule = rulesMap.get(text);
                     return (
                       <div
@@ -548,7 +797,10 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="text-zinc-200 truncate">
-                            {rule ? rule.replacement : text}
+                            <RichFormattedText
+                              text={rule ? rule.replacement : text}
+                              baseStyle={rule?.style}
+                            />
                           </div>
                           {rule && (
                             <div className="text-[10px] text-amber-300 truncate">
@@ -559,8 +811,10 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            setInlineDefaultPx(fontSizePx);
                             setInlineOriginal(text);
                             setInlineReplacement(rule ? rule.replacement : text);
+                            setInlineStyle(rule?.style ? { ...rule.style } : {});
                           }}
                           className="px-2.5 py-1 rounded-lg bg-[#00d2ff]/15 hover:bg-[#00d2ff] text-[#00d2ff] hover:text-[#0d0d17] text-[11px] font-bold shrink-0 cursor-pointer transition-colors"
                         >
@@ -573,7 +827,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
               </div>
             </div>
 
-            <div className="modal-footer">
+            <div className="modal-footer shrink-0">
               <button type="button" className="btn-cancel" onClick={onCloseModal}>
                 বন্ধ করুন
               </button>

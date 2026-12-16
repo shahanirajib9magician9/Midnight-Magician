@@ -31,7 +31,35 @@ const VALID_COLLECTIONS = new Set<CatalogCollectionName>([
   'contacts',
   'gimmicks',
   'site_texts',
+  'home_tabs',
 ]);
+
+const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function sanitizeStyleRecord(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const clean: Record<string, unknown> = {};
+  if (obj.bold === 'bold' || obj.bold === 'normal') {
+    clean.bold = obj.bold;
+  }
+  if (typeof obj.color === 'string' && HEX_COLOR_RE.test(obj.color.trim())) {
+    clean.color = obj.color.trim();
+  }
+  if (typeof obj.fontSize === 'number' && Number.isFinite(obj.fontSize)) {
+    const clamped = Math.min(48, Math.max(10, Math.round(obj.fontSize)));
+    clean.fontSize = clamped;
+  }
+  if (
+    obj.align === 'left' ||
+    obj.align === 'center' ||
+    obj.align === 'right' ||
+    obj.align === 'justify'
+  ) {
+    clean.align = obj.align;
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
 
 async function authenticateAdmin(req: Request, res: Response) {
   const payload = verifyAdminToken(req.headers.authorization);
@@ -203,15 +231,63 @@ async function startServer() {
         return;
       }
       if (collectionParam === 'site_texts') {
-        const rec = item as { id: string; original?: unknown; replacement?: unknown; updatedAt?: unknown };
+        const rec = item as {
+          id: string;
+          original?: unknown;
+          replacement?: unknown;
+          style?: unknown;
+          updatedAt?: unknown;
+        };
         if (typeof rec.original !== 'string' || typeof rec.replacement !== 'string') {
           res.status(400).json({ error: 'সঠিক টেক্সট তথ্য প্রদান করুন।' });
           return;
         }
+        const styleClean = sanitizeStyleRecord(rec.style);
         sanitized.push({
           id: rec.id.slice(0, 200),
           original: rec.original.slice(0, 4000),
           replacement: rec.replacement.slice(0, 4000),
+          ...(styleClean ? { style: styleClean } : {}),
+          updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt.slice(0, 64) : '',
+        });
+      } else if (collectionParam === 'home_tabs') {
+        const rec = item as {
+          id: string;
+          title?: unknown;
+          subtitle?: unknown;
+          description?: unknown;
+          highlights?: unknown;
+          styles?: unknown;
+          updatedAt?: unknown;
+        };
+        if (
+          typeof rec.title !== 'string' ||
+          typeof rec.subtitle !== 'string' ||
+          typeof rec.description !== 'string'
+        ) {
+          res.status(400).json({ error: 'সঠিক হোম ট্যাব বিবরণ প্রদান করুন।' });
+          return;
+        }
+        const cleanHighlights = Array.isArray(rec.highlights)
+          ? rec.highlights
+              .filter((h): h is string => typeof h === 'string')
+              .slice(0, 20)
+              .map((h) => h.slice(0, 1000))
+          : [];
+        const rawStyles =
+          rec.styles && typeof rec.styles === 'object' ? (rec.styles as Record<string, unknown>) : {};
+        const cleanStyles: Record<string, unknown> = {};
+        for (const key of ['title', 'subtitle', 'description', 'highlights'] as const) {
+          const st = sanitizeStyleRecord(rawStyles[key]);
+          if (st) cleanStyles[key] = st;
+        }
+        sanitized.push({
+          id: rec.id.slice(0, 64),
+          title: rec.title.slice(0, 500),
+          subtitle: rec.subtitle.slice(0, 500),
+          description: rec.description.slice(0, 6000),
+          highlights: cleanHighlights,
+          ...(Object.keys(cleanStyles).length > 0 ? { styles: cleanStyles } : {}),
           updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt.slice(0, 64) : '',
         });
       } else {

@@ -48,11 +48,12 @@ import { KhosraNotepad } from './KhosraNotepad';
 import { MoneyReceiptView as KhosraMoneyReceiptView } from './MoneyReceiptView';
 import { MagicBillBuilder } from './MagicBillBuilder';
 import { GimmickPage, GimmickProduct } from './GimmickPage';
-import { HomeShowcaseView } from './HomeShowcaseView';
+import { HomeShowcaseView, HomeTabOverride } from './HomeShowcaseView';
 import { PortfolioView } from './PortfolioView';
 import { BusinessProposalView } from './BusinessProposalView';
 import { BudgetProposalView } from './BudgetProposalView';
 import { SiteTextManager, SiteTextRule } from './SiteTextManager';
+import { CatalogSyncInfo } from './RichTextEditorField';
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -378,9 +379,22 @@ export const RajTutorial: React.FC = () => {
     }
     return [];
   });
+  const [homeTabOverrides, setHomeTabOverrides] = useState<HomeTabOverride[]>(() => {
+    try {
+      const saved = localStorage.getItem('raj_home_tabs_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
   const [isSiteTextEditMode, setIsSiteTextEditMode] = useState(false);
   const [isSiteTextModalOpen, setIsSiteTextModalOpen] = useState(false);
   const [serverGimmicks, setServerGimmicks] = useState<GimmickProduct[] | null>(null);
+  const [catalogSyncInfo, setCatalogSyncInfo] = useState<CatalogSyncInfo>({ status: 'idle' });
 
   useEffect(() => {
     if (standaloneApp) {
@@ -1213,6 +1227,7 @@ export const RajTutorial: React.FC = () => {
     contacts: boolean;
     gimmicks: boolean;
     site_texts: boolean;
+    home_tabs: boolean;
   }>({
     videos: false,
     folders: false,
@@ -1221,10 +1236,19 @@ export const RajTutorial: React.FC = () => {
     contacts: false,
     gimmicks: false,
     site_texts: false,
+    home_tabs: false,
   });
 
   const syncCatalogCollection = async (
-    collectionName: 'videos' | 'folders' | 'books' | 'book_folders' | 'contacts' | 'gimmicks' | 'site_texts',
+    collectionName:
+      | 'videos'
+      | 'folders'
+      | 'books'
+      | 'book_folders'
+      | 'contacts'
+      | 'gimmicks'
+      | 'site_texts'
+      | 'home_tabs',
     items: unknown[],
     localStorageKey: string
   ) => {
@@ -1235,18 +1259,33 @@ export const RajTutorial: React.FC = () => {
       // ignore
     }
     const token = adminTokenRef.current;
-    if (!token) return;
-    const res = await fetch(`/api/catalog/${collectionName}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ items }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData?.error || 'সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে।');
+    if (!token) {
+      setCatalogSyncInfo({ status: 'local_only' });
+      return;
+    }
+    setCatalogSyncInfo((prev) => ({ status: 'syncing', lastSyncedAt: prev.lastSyncedAt }));
+    try {
+      const res = await fetch(`/api/catalog/${collectionName}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ items }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setCatalogSyncInfo((prev) => ({ status: 'error', lastSyncedAt: prev.lastSyncedAt }));
+        throw new Error(errData?.error || 'সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে।');
+      }
+      const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setCatalogSyncInfo({ status: 'synced', lastSyncedAt: timeLabel });
+    } catch (err) {
+      setCatalogSyncInfo((prev) => ({ status: 'error', lastSyncedAt: prev.lastSyncedAt }));
+      throw err;
     }
   };
 
@@ -1331,6 +1370,15 @@ export const RajTutorial: React.FC = () => {
           setSiteTextRules(cat.site_texts as SiteTextRule[]);
           try {
             localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(cat.site_texts));
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(cat.home_tabs)) {
+          serverCatalogLocksRef.current.home_tabs = true;
+          setHomeTabOverrides(cat.home_tabs as HomeTabOverride[]);
+          try {
+            localStorage.setItem('raj_home_tabs_v1', JSON.stringify(cat.home_tabs));
           } catch {
             // ignore
           }
@@ -3212,7 +3260,15 @@ export const RajTutorial: React.FC = () => {
           <div className="pt-1">
             <HomeShowcaseView
               onSelectTab={(tab) => setActiveTab(tab)}
-              counts={{ videos: videos.length, books: books.length }}
+              counts={{ videos: visibleVideos.length, books: books.length }}
+              isAdmin={effectiveAdminPrivilege}
+              savedOverrides={homeTabOverrides}
+              onSaveOverrides={async (nextOverrides) => {
+                setHomeTabOverrides(nextOverrides);
+                await syncCatalogCollection('home_tabs', nextOverrides, 'raj_home_tabs_v1');
+              }}
+              syncInfo={catalogSyncInfo}
+              showToast={showToast}
             />
           </div>
         )}
@@ -6279,6 +6335,7 @@ export const RajTutorial: React.FC = () => {
           setSiteTextRules(nextRules);
           await syncCatalogCollection('site_texts', nextRules, 'raj_site_text_rules_v1');
         }}
+        syncInfo={catalogSyncInfo}
         showToast={showToast}
       />
     </div>
