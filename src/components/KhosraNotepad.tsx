@@ -1171,7 +1171,7 @@ export const KhosraNotepad: React.FC<KhosraNotepadProps> = ({ standaloneMode = f
           }`}
         >
           <img
-            src="/assets/aistudio/Money_Logo_2ba717ea.png"
+            src="/assets/aistudio/22222222222222222_5f0d6cdf.png"
             alt="মানি রিসিট"
             className="w-10 h-10 sm:w-12 sm:h-12 object-contain shrink-0 drop-shadow"
           />

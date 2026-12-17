@@ -8,7 +8,12 @@ import {
   stripRichTextTokens,
   TextStyleConfig,
 } from '../utils/richTextFormatting';
-import { CatalogSyncInfo, SyncStatusBadge, TextStyleToolbar } from './RichTextEditorField';
+import {
+  CatalogSyncInfo,
+  SelectionStyleMetrics,
+  SyncStatusBadge,
+  TextStyleToolbar,
+} from './RichTextEditorField';
 
 export interface SiteTextRule {
   id: string;
@@ -27,6 +32,7 @@ interface SiteTextManagerProps {
   isModalOpen: boolean;
   onCloseModal: () => void;
   onSaveRules: (nextRules: SiteTextRule[]) => Promise<void> | void;
+  onConnectCloudSync?: () => Promise<void> | void;
   syncInfo?: CatalogSyncInfo;
   showToast: (msg: string) => void;
 }
@@ -103,6 +109,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   isModalOpen,
   onCloseModal,
   onSaveRules,
+  onConnectCloudSync,
   syncInfo,
   showToast,
 }) => {
@@ -116,15 +123,37 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
   const [inlineReplacement, setInlineReplacement] = useState('');
   const [inlineStyle, setInlineStyle] = useState<TextStyleConfig>({});
   const [inlineDefaultPx, setInlineDefaultPx] = useState<number>(14);
+  const [inlineSelCount, setInlineSelCount] = useState<number>(0);
 
   // Manager modal states
   const [manualOriginal, setManualOriginal] = useState('');
   const [manualReplacement, setManualReplacement] = useState('');
   const [manualStyle, setManualStyle] = useState<TextStyleConfig>({});
+  const [manualSelCount, setManualSelCount] = useState<number>(0);
   const [scannedTexts, setScannedTexts] = useState<{ text: string; fontSizePx: number }[]>([]);
   const [modalSearch, setModalSearch] = useState('');
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const inlineEffectivePx = inlineStyle.fontSize ?? inlineDefaultPx;
+  const inlineSelectionMetrics: SelectionStyleMetrics = {
+    hasSelection: inlineSelCount > 0,
+    selectedCharCount: inlineSelCount,
+    minFontSizePx: inlineEffectivePx,
+    maxFontSizePx: inlineEffectivePx,
+    isMixedFontSize: false,
+    style: { ...inlineStyle, fontSize: inlineEffectivePx },
+  };
+
+  const manualEffectivePx = manualStyle.fontSize ?? 14;
+  const manualSelectionMetrics: SelectionStyleMetrics = {
+    hasSelection: manualSelCount > 0,
+    selectedCharCount: manualSelCount,
+    minFontSizePx: manualEffectivePx,
+    maxFontSizePx: manualEffectivePx,
+    isMixedFontSize: false,
+    style: { ...manualStyle, fontSize: manualEffectivePx },
+  };
 
   const rulesMap = useMemo(() => {
     const map = new Map<string, SiteTextRule>();
@@ -328,6 +357,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
         }
       }
 
+      setInlineSelCount(0);
       setInlineDefaultPx(computedSize);
       setInlineOriginal(knownOriginal);
       setInlineReplacement(existingRule ? existingRule.replacement : (pickedNode.nodeValue || '').trim());
@@ -488,11 +518,24 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                 <span className="text-[11px] font-bold text-zinc-300">
                   ফরম্যাটিং (বোল্ড, রঙ, সাইজ ও অ্যালাইনমেন্ট):
                 </span>
-                <SyncStatusBadge syncInfo={syncInfo} compact />
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <SyncStatusBadge syncInfo={syncInfo} compact />
+                  {!syncInfo?.cloudConnected && onConnectCloudSync && (
+                    <button
+                      type="button"
+                      onClick={() => void onConnectCloudSync()}
+                      className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-400 text-emerald-200 hover:text-[#051f17] border border-emerald-400/40 cursor-pointer transition-colors flex items-center gap-1"
+                    >
+                      <i className="fa-brands fa-google text-[9px]"></i>
+                      <span>ক্লাউড সংযোগ</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <TextStyleToolbar
                 styleConfig={inlineStyle}
                 onChangeStyle={setInlineStyle}
+                selectionMetrics={inlineSelectionMetrics}
                 defaultFontSizePx={inlineDefaultPx}
                 compact
               />
@@ -510,7 +553,27 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                   className="form-control"
                   rows={4}
                   value={inlineReplacement}
-                  onChange={(e) => setInlineReplacement(e.target.value)}
+                  onChange={(e) => {
+                    setInlineReplacement(e.target.value);
+                    const start = e.target.selectionStart ?? 0;
+                    const end = e.target.selectionEnd ?? 0;
+                    setInlineSelCount(Math.max(0, end - start));
+                  }}
+                  onSelect={(e) => {
+                    const start = e.currentTarget.selectionStart ?? 0;
+                    const end = e.currentTarget.selectionEnd ?? 0;
+                    setInlineSelCount(Math.max(0, end - start));
+                  }}
+                  onKeyUp={(e) => {
+                    const start = e.currentTarget.selectionStart ?? 0;
+                    const end = e.currentTarget.selectionEnd ?? 0;
+                    setInlineSelCount(Math.max(0, end - start));
+                  }}
+                  onMouseUp={(e) => {
+                    const start = e.currentTarget.selectionStart ?? 0;
+                    const end = e.currentTarget.selectionEnd ?? 0;
+                    setInlineSelCount(Math.max(0, end - start));
+                  }}
                   style={{
                     fontWeight:
                       inlineStyle.bold === 'bold'
@@ -589,11 +652,24 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                 <span className="text-[11px] font-bold text-zinc-300">
                   ফরম্যাটিং টুলবার (উপরে ফিক্সড):
                 </span>
-                <SyncStatusBadge syncInfo={syncInfo} compact />
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <SyncStatusBadge syncInfo={syncInfo} compact />
+                  {!syncInfo?.cloudConnected && onConnectCloudSync && (
+                    <button
+                      type="button"
+                      onClick={() => void onConnectCloudSync()}
+                      className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-400 text-emerald-200 hover:text-[#051f17] border border-emerald-400/40 cursor-pointer transition-colors flex items-center gap-1"
+                    >
+                      <i className="fa-brands fa-google text-[9px]"></i>
+                      <span>ক্লাউড সংযোগ</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <TextStyleToolbar
                 styleConfig={manualStyle}
                 onChangeStyle={setManualStyle}
+                selectionMetrics={manualSelectionMetrics}
                 compact
               />
             </div>
@@ -650,7 +726,27 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                     rows={2}
                     placeholder="নতুন যা দেখাতে চান তা লিখুন (শুধু স্টাইল বদলাতে চাইলে আগের টেক্সটও রাখতে পারেন)..."
                     value={manualReplacement}
-                    onChange={(e) => setManualReplacement(e.target.value)}
+                    onChange={(e) => {
+                      setManualReplacement(e.target.value);
+                      const start = e.target.selectionStart ?? 0;
+                      const end = e.target.selectionEnd ?? 0;
+                      setManualSelCount(Math.max(0, end - start));
+                    }}
+                    onSelect={(e) => {
+                      const start = e.currentTarget.selectionStart ?? 0;
+                      const end = e.currentTarget.selectionEnd ?? 0;
+                      setManualSelCount(Math.max(0, end - start));
+                    }}
+                    onKeyUp={(e) => {
+                      const start = e.currentTarget.selectionStart ?? 0;
+                      const end = e.currentTarget.selectionEnd ?? 0;
+                      setManualSelCount(Math.max(0, end - start));
+                    }}
+                    onMouseUp={(e) => {
+                      const start = e.currentTarget.selectionStart ?? 0;
+                      const end = e.currentTarget.selectionEnd ?? 0;
+                      setManualSelCount(Math.max(0, end - start));
+                    }}
                     style={{
                       fontWeight:
                         manualStyle.bold === 'bold'
@@ -674,6 +770,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                         setManualOriginal('');
                         setManualReplacement('');
                         setManualStyle({});
+                        setManualSelCount(0);
                       }}
                     >
                       বাতিল
@@ -811,6 +908,7 @@ export const SiteTextManager: React.FC<SiteTextManagerProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            setInlineSelCount(0);
                             setInlineDefaultPx(fontSizePx);
                             setInlineOriginal(text);
                             setInlineReplacement(rule ? rule.replacement : text);

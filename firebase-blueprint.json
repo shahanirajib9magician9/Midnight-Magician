@@ -70,6 +70,10 @@
           "description": "Optional description or note for the folder",
           "maxLength": 2000
         },
+        "hiddenForUsers": {
+          "type": "boolean",
+          "description": "Whether this folder and its videos are hidden from regular visitors"
+        },
         "createdAt": {
           "type": "string",
           "description": "Creation timestamp"
@@ -382,6 +386,82 @@
         }
       },
       "required": ["ownerUid", "billNo", "billDate", "paymentStatus", "totalAmount", "updatedAt", "data"]
+    },
+    "homeTabOverride": {
+      "title": "Home Tab Override",
+      "description": "Admin-edited Home page tab title, subtitle, rich description, highlights, and formatting styles",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Home tab ID (intro, videos, books, gimmick, portfolio, budget, bill, receipt, business)",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Formatted or plain tab title",
+          "maxLength": 500
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Formatted or plain tab subtitle",
+          "maxLength": 500
+        },
+        "description": {
+          "type": "string",
+          "description": "Formatted or plain tab description with preserved newlines",
+          "maxLength": 6000
+        },
+        "highlights": {
+          "type": "array",
+          "description": "Bullet point highlights (max 20 items)"
+        },
+        "styles": {
+          "type": "object",
+          "description": "Per-field styling map (title, subtitle, description, highlights)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated date label",
+          "maxLength": 100
+        }
+      },
+      "required": ["id", "title", "subtitle", "description", "highlights"]
+    },
+    "siteTextRule": {
+      "title": "Site Text Rule",
+      "description": "Admin-edited site-wide text replacement and typography styling rule",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Rule document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "original": {
+          "type": "string",
+          "description": "Original matched UI text string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "replacement": {
+          "type": "string",
+          "description": "Replacement text string",
+          "maxLength": 4000
+        },
+        "style": {
+          "type": "object",
+          "description": "Optional text styling map (bold, color, fontSize, align)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated date label",
+          "maxLength": 100
+        }
+      },
+      "required": ["id", "original", "replacement"]
     }
   },
   "firestore": {
@@ -424,6 +504,14 @@
     "/invoices/{billId}": {
       "schema": "magicShowInvoice",
       "description": "Per-user Magic Show invoices synced from Bill Builder"
+    },
+    "/home_tabs/{tabId}": {
+      "schema": "homeTabOverride",
+      "description": "Home page showcase intro and tab description overrides publicly readable and admin editable"
+    },
+    "/site_texts/{ruleId}": {
+      "schema": "siteTextRule",
+      "description": "Site-wide custom text overrides publicly readable and admin editable"
     }
   }
 }

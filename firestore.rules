@@ -21,6 +21,10 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && !id.matches('.*[/\\\\\\s].*');
     }
 
+    function isValidSlugId(id, maxLen) {
+      return id is string && id.size() > 0 && id.size() <= maxLen && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidVideo(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
              data.youtubeId is string && data.youtubeId.size() > 0 && data.youtubeId.size() <= 2000 &&
@@ -34,7 +38,8 @@ service cloud.firestore {
 
     function isValidFolder(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
-             (!('description' in data) || (data.description is string && data.description.size() <= 2000));
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('hiddenForUsers' in data) || data.hiddenForUsers is bool);
     }
 
     function isValidBook(data) {
@@ -104,6 +109,31 @@ service cloud.firestore {
              data.data is map;
     }
 
+    function isValidHomeTab(tabId, data) {
+      return data.keys().hasAll(['id', 'title', 'subtitle', 'description', 'highlights']) &&
+             data.keys().hasOnly(['id', 'title', 'subtitle', 'description', 'highlights', 'styles', 'updatedAt']) &&
+             data.id == tabId &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+             data.title is string && data.title.size() <= 500 &&
+             data.subtitle is string && data.subtitle.size() <= 500 &&
+             data.description is string && data.description.size() <= 6000 &&
+             data.highlights is list && data.highlights.size() <= 20 &&
+             (data.highlights.size() == 0 || data.highlights[0] is string) &&
+             (!('styles' in data) || (data.styles is map && data.styles.keys().hasOnly(['title', 'subtitle', 'description', 'highlights']))) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
+    }
+
+    function isValidSiteText(ruleId, data) {
+      return data.keys().hasAll(['id', 'original', 'replacement']) &&
+             data.keys().hasOnly(['id', 'original', 'replacement', 'style', 'updatedAt']) &&
+             data.id == ruleId &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.original is string && data.original.size() > 0 && data.original.size() <= 4000 &&
+             data.replacement is string && data.replacement.size() <= 4000 &&
+             (!('style' in data) || (data.style is map && data.style.keys().hasOnly(['bold', 'color', 'fontSize', 'align']))) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
+    }
+
     // Public videos collection (YouTube, Facebook, Google Drive)
     match /videos/{videoId} {
       allow read: if true;
@@ -162,7 +192,7 @@ service cloud.firestore {
       allow delete: if isOwner() && isValidId(contactId);
     }
 
-    // Magic Gimmick Products collection (users can list and sell products)
+    // Magic Gimmick Products collection
     match /gimmicks/{gimmickId} {
       allow read: if true;
       allow create: if isValidId(gimmickId) && isValidGimmick(request.resource.data);
@@ -184,6 +214,22 @@ service cloud.firestore {
         request.resource.data.ownerUid == resource.data.ownerUid;
       allow delete: if request.auth != null && request.auth.token.email_verified == true && isValidId(billId) &&
         (resource.data.ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // Home Page Tab Descriptions & Formatting (Publicly readable, Admin-only write)
+    match /home_tabs/{tabId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidSlugId(tabId, 64) && isValidHomeTab(tabId, request.resource.data);
+      allow update: if isAdmin() && isValidSlugId(tabId, 64) && isValidHomeTab(tabId, request.resource.data);
+      allow delete: if isAdmin() && isValidSlugId(tabId, 64);
+    }
+
+    // Site-Wide Custom Texts & Typography Rules (Publicly readable, Admin-only write)
+    match /site_texts/{ruleId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidSlugId(ruleId, 128) && isValidSiteText(ruleId, request.resource.data);
+      allow update: if isAdmin() && isValidSlugId(ruleId, 128) && isValidSiteText(ruleId, request.resource.data);
+      allow delete: if isAdmin() && isValidSlugId(ruleId, 128);
     }
   }
 }

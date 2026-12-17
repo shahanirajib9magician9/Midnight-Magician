@@ -140,7 +140,7 @@ function createDefaultReceiptData(): MoneyReceiptData {
     phone: '+৮৮০১৯২৩-৮৬৬২৮৩',
     email: '',
     signatoryName: 'রাজীব শাহানী',
-    logoUrl: toAppAssetUrl('/assets/aistudio/Money_Logo_2ba717ea.png'),
+    logoUrl: toAppAssetUrl('/assets/aistudio/22222222222222222_5f0d6cdf.png'),
     logoOffsetX: 0,
     logoOffsetY: 0,
     logoZoom: 100,
@@ -1118,7 +1118,7 @@ export const MoneyReceiptView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={toAppAssetUrl('/assets/aistudio/Money_Logo_2ba717ea.png')}
+              src={toAppAssetUrl('/assets/aistudio/22222222222222222_5f0d6cdf.png')}
               alt="মানি রিসিট লোগো"
               className="w-10 h-10 object-contain shrink-0 rounded-xl bg-white/5 p-1 border border-white/10"
             />

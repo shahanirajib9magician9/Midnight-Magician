@@ -6,9 +6,11 @@ import {
   deleteDoc,
   onSnapshot,
   query,
+  getDocs,
 } from 'firebase/firestore';
 import {
   db,
+  legacyDb,
   adminAuth,
   handleFirestoreError,
   OperationType,
@@ -133,12 +135,12 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
     onCountChange?.(gimmicks.length);
   }, [gimmicks.length, onCountChange]);
 
-  // Listen to Firestore 'drafts' filtered for gimmick products
+  // Listen to Firestore 'drafts' filtered for gimmick products (with 'gimmicks' & legacy fallback)
   useEffect(() => {
     const q = query(collection(db, 'drafts'));
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
+      async (snapshot) => {
         if (serverLockedRef.current) return;
         const list: GimmickProduct[] = [];
         snapshot.forEach((docSnap) => {
@@ -157,6 +159,53 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
             createdAt: d.createdAt || d.updatedAt || '',
           });
         });
+
+        if (list.length === 0) {
+          try {
+            const gSnap = await getDocs(collection(db, 'gimmicks'));
+            gSnap.forEach((docSnap) => {
+              const d = docSnap.data();
+              list.push({
+                id: docSnap.id,
+                name: d.name || '',
+                price: d.price || '',
+                videoUrl: d.videoUrl || '',
+                imageUrl: d.imageUrl || '',
+                whatsappNumber: d.whatsappNumber || '',
+                description: d.description || '',
+                createdAt: d.createdAt || '',
+              });
+            });
+          } catch {
+            // ignore
+          }
+        }
+
+        if (list.length === 0 && legacyDb) {
+          try {
+            const legacySnap = await getDocs(collection(legacyDb, 'drafts'));
+            legacySnap.forEach((docSnap) => {
+              const d = docSnap.data();
+              if (!docSnap.id.startsWith('gimmick_') && d.backgroundStyle !== '__gimmick__') {
+                return;
+              }
+              list.push({
+                id: docSnap.id,
+                name: d.name || d.title || '',
+                price: d.price || '',
+                videoUrl: d.videoUrl || '',
+                imageUrl: d.imageUrl || '',
+                whatsappNumber: d.whatsappNumber || '',
+                description: d.description ?? d.content ?? '',
+                createdAt: d.createdAt || d.updatedAt || '',
+              });
+            });
+          } catch {
+            // ignore
+          }
+        }
+
+        if (serverLockedRef.current) return;
         list.sort((a, b) => (b.id > a.id ? 1 : -1));
         setGimmicks(list);
         try {
@@ -343,6 +392,19 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
           },
           { merge: true }
         ).catch(() => {});
+        await setDoc(
+          doc(db, 'gimmicks', docId),
+          {
+            name: name.slice(0, 200),
+            price: price.slice(0, 100),
+            whatsappNumber: whatsappNumber.slice(0, 100),
+            videoUrl: payload.videoUrl.slice(0, 2000),
+            imageUrl: payload.imageUrl.slice(0, 2000),
+            description: (payload.description || '').slice(0, 4000),
+            createdAt: createdAt.slice(0, 100),
+          },
+          { merge: true }
+        ).catch(() => {});
       }
 
       setGimmicks(next);
@@ -376,6 +438,7 @@ export const GimmickPage: React.FC<GimmickPageProps> = ({
       }
       if (adminAuth.currentUser) {
         await deleteDoc(doc(db, 'drafts', target.id)).catch(() => {});
+        await deleteDoc(doc(db, 'gimmicks', target.id)).catch(() => {});
       }
       setGimmicks(next);
       try {

@@ -58,6 +58,28 @@ export const db = (() => {
   }
 })();
 
+// Read-only fallback reference to previous project (if active config migrated to a new projectId)
+export const legacyDb = (() => {
+  if ((firebaseConfig as { projectId?: string }).projectId === 'thin-forcaster-tmn89') {
+    return null;
+  }
+  try {
+    const legacyConfig = {
+      projectId: 'thin-forcaster-tmn89',
+      appId: '1:186461683445:web:369e21943fcd424e878fbc',
+      apiKey: import.meta.env.VITE_FIREBASE_DB_API_KEY || firebaseConfig.apiKey,
+      authDomain: 'thin-forcaster-tmn89.firebaseapp.com',
+      firestoreDatabaseId: FIRESTORE_DB_ID,
+    };
+    const legacyApp = getApps().some((a) => a.name === 'legacy-firestore-db')
+      ? getApp('legacy-firestore-db')
+      : initializeApp(legacyConfig, 'legacy-firestore-db');
+    return getFirestore(legacyApp, FIRESTORE_DB_ID);
+  } catch {
+    return null;
+  }
+})();
+
 // Workspace OAuth App (uses firebase-applet-config.json provisioned with OAuth scopes)
 const workspaceApp = getApps().some((a) => a.name === '[DEFAULT]')
   ? getApp()
@@ -129,6 +151,16 @@ export async function disconnectGoogleWorkspace() {
   await signOut(auth);
 }
 
+const cloudAdminGoogleProvider = new GoogleAuthProvider();
+cloudAdminGoogleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+export async function signInCloudAdminWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(adminAuth, cloudAdminGoogleProvider);
+  return result.user;
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -158,16 +190,17 @@ export interface FirestoreErrorInfo {
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
   const errMessage = error instanceof Error ? error.message : String(error);
   const errCode = (error as { code?: string })?.code || '';
+  const activeUser = adminAuth.currentUser || auth.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: errMessage,
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: activeUser?.uid,
+      email: activeUser?.email,
+      emailVerified: activeUser?.emailVerified,
+      isAnonymous: activeUser?.isAnonymous,
+      tenantId: activeUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        activeUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -206,11 +239,11 @@ export async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   hasTestedConnection = true;
   try {
-    await getDocFromServer(doc(db, 'folders', 'শাহানী_রাজীব'));
+    await getDocFromServer(doc(db, 'home_tabs', 'intro'));
   } catch (error) {
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-    if (msg.includes('offline') || msg.includes("backend didn't respond") || msg.includes('unavailable')) {
-      console.warn('Firestore client is currently offline or slow to respond.');
+    if (msg.includes('the client is offline') || msg.includes('offline') || msg.includes("backend didn't respond") || msg.includes('unavailable')) {
+      console.error('Please check your Firebase configuration.');
     }
   }
 }

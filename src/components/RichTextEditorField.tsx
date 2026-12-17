@@ -14,6 +14,7 @@ export type SyncStatusKind = 'idle' | 'syncing' | 'synced' | 'local_only' | 'err
 export interface CatalogSyncInfo {
   status: SyncStatusKind;
   lastSyncedAt?: string;
+  cloudConnected?: boolean;
 }
 
 export const SyncStatusBadge: React.FC<{ syncInfo?: CatalogSyncInfo; compact?: boolean }> = ({
@@ -21,27 +22,26 @@ export const SyncStatusBadge: React.FC<{ syncInfo?: CatalogSyncInfo; compact?: b
   compact = false,
 }) => {
   if (!syncInfo) return null;
-  const { status, lastSyncedAt } = syncInfo;
-  if (status === 'idle' && !lastSyncedAt) return null;
+  const { status, lastSyncedAt, cloudConnected } = syncInfo;
+  if (status === 'idle' && !lastSyncedAt && !cloudConnected) return null;
 
   let bgClass = 'bg-zinc-800/80 border-white/15 text-zinc-300';
   let iconClass = 'fa-cloud text-zinc-400';
-  let label = 'সিঙ্ক প্রস্তুত';
+  let label = cloudConnected ? 'ক্লাউড ডাটাবেস যুক্ত ✓' : 'সিঙ্ক প্রস্তুত';
 
   if (status === 'syncing') {
     bgClass = 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200';
     iconClass = 'fa-arrows-rotate fa-spin text-cyan-300';
-    label = 'অটো-সিঙ্ক হচ্ছে...';
+    label = cloudConnected ? 'ক্লাউডে সেভ হচ্ছে...' : 'অটো-সিঙ্ক হচ্ছে...';
   } else if (status === 'synced') {
     bgClass = 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200';
     iconClass = 'fa-cloud-arrow-up text-emerald-300';
-    label = lastSyncedAt
-      ? `সার্ভারে সিঙ্ক সম্পন্ন ✓ (${lastSyncedAt})`
-      : 'সার্ভারে সিঙ্ক সম্পন্ন ✓';
+    const baseText = cloudConnected ? 'ক্লাউড ডাটাবেসে সেভ ✓' : 'সার্ভারে সিঙ্ক সম্পন্ন ✓';
+    label = lastSyncedAt ? `${baseText} (${lastSyncedAt})` : baseText;
   } else if (status === 'local_only') {
     bgClass = 'bg-amber-500/15 border-amber-400/40 text-amber-200';
     iconClass = 'fa-triangle-exclamation text-amber-300';
-    label = 'শুধু এই ব্রাউজারে সেভ (সার্ভারে সিঙ্ক হয়নি)';
+    label = 'শুধু লোকাল/সাময়িক সেভ (ক্লাউডে সিঙ্ক হয়নি)';
   } else if (status === 'error') {
     bgClass = 'bg-red-500/15 border-red-400/40 text-red-200';
     iconClass = 'fa-circle-exclamation text-red-300';
@@ -60,14 +60,26 @@ export const SyncStatusBadge: React.FC<{ syncInfo?: CatalogSyncInfo; compact?: b
   );
 };
 
+export interface SelectionStyleMetrics {
+  hasSelection: boolean;
+  selectedCharCount: number;
+  minFontSizePx: number;
+  maxFontSizePx: number;
+  isMixedFontSize: boolean;
+  style: TextStyleConfig;
+}
+
 export type ToolbarStyleAction =
   | { type: 'bold' }
   | { type: 'unbold' }
   | { type: 'color'; hex: string }
   | { type: 'clearColor' }
   | { type: 'sizeDelta'; delta: number }
+  | { type: 'setSize'; size: number }
   | { type: 'align'; align: TextAlignMode }
   | { type: 'resetAll' };
+
+const FONT_SIZE_PRESETS = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48];
 
 interface CharRun {
   ch: string;
@@ -391,6 +403,7 @@ interface TextStyleToolbarProps {
   onChangeStyle: (next: TextStyleConfig) => void;
   onSelectionAction?: (action: ToolbarStyleAction) => boolean;
   activeSelectionStyle?: TextStyleConfig | null;
+  selectionMetrics?: SelectionStyleMetrics | null;
   defaultFontSizePx?: number;
   defaultBold?: boolean;
   compact?: boolean;
@@ -401,6 +414,7 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
   onChangeStyle,
   onSelectionAction,
   activeSelectionStyle,
+  selectionMetrics,
   defaultFontSizePx = 14,
   defaultBold = false,
   compact = false,
@@ -409,9 +423,16 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
 
   const effectiveBold: BoldMode =
     activeSelectionStyle?.bold ?? styleConfig.bold ?? (defaultBold ? 'bold' : null);
+  const isMixedSize = Boolean(selectionMetrics?.hasSelection && selectionMetrics.isMixedFontSize);
   const currentSize =
-    activeSelectionStyle?.fontSize ?? styleConfig.fontSize ?? defaultFontSizePx;
+    selectionMetrics && !selectionMetrics.isMixedFontSize
+      ? selectionMetrics.minFontSizePx
+      : activeSelectionStyle?.fontSize ?? styleConfig.fontSize ?? defaultFontSizePx;
   const currentColor = activeSelectionStyle?.color ?? styleConfig.color ?? '#ffffff';
+
+  const sizeOptions = Array.from(
+    new Set(isMixedSize ? FONT_SIZE_PRESETS : [...FONT_SIZE_PRESETS, currentSize])
+  ).sort((a, b) => a - b);
 
   const handleAction = (action: ToolbarStyleAction) => {
     if (onSelectionAction && onSelectionAction(action)) {
@@ -445,6 +466,11 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
         const nextSize =
           clampFontSize((styleConfig.fontSize ?? defaultFontSizePx) + action.delta) ??
           defaultFontSizePx;
+        onChangeStyle({ ...styleConfig, fontSize: nextSize });
+        break;
+      }
+      case 'setSize': {
+        const nextSize = clampFontSize(action.size) ?? defaultFontSizePx;
         onChangeStyle({ ...styleConfig, fontSize: nextSize });
         break;
       }
@@ -549,7 +575,7 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
           )}
         </div>
 
-        {/* Font Size - / + */}
+        {/* Font Size - / Direct Size Dropdown / + */}
         <div className="flex items-center bg-white/5 border border-white/10 rounded-lg overflow-hidden">
           <button
             type="button"
@@ -560,9 +586,31 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
           >
             A-
           </button>
-          <span className="px-1.5 text-[10px] font-mono text-cyan-300 tabular-nums border-x border-white/10">
-            {currentSize}px
-          </span>
+          <select
+            aria-label="ফন্ট সাইজ নির্বাচন করুন"
+            title="সিলেক্টকৃত বা বর্তমান টেক্সটের ফন্ট সাইজ"
+            value={isMixedSize ? '' : String(currentSize)}
+            onChange={(e) => {
+              const parsed = Number(e.target.value);
+              if (Number.isFinite(parsed) && parsed > 0) {
+                handleAction({ type: 'setSize', size: parsed });
+              }
+            }}
+            className={`bg-[#121224] text-[11px] font-mono font-bold tabular-nums px-1.5 py-1 border-x border-white/10 outline-none cursor-pointer hover:bg-white/10 ${
+              isMixedSize ? 'text-amber-300' : 'text-cyan-300'
+            }`}
+          >
+            {isMixedSize && selectionMetrics && (
+              <option value="" disabled className="bg-[#121224] text-amber-300">
+                {selectionMetrics.minFontSizePx}–{selectionMetrics.maxFontSizePx}px
+              </option>
+            )}
+            {sizeOptions.map((sz) => (
+              <option key={sz} value={String(sz)} className="bg-[#121224] text-zinc-100">
+                {sz}px
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -617,6 +665,50 @@ export const TextStyleToolbar: React.FC<TextStyleToolbarProps> = ({
         )}
       </div>
 
+      {/* Live Selected Text Font Size Readout */}
+      <div
+        className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] border ${
+          selectionMetrics?.hasSelection
+            ? 'bg-[#00d2ff]/10 border-[#00d2ff]/35 text-cyan-100'
+            : 'bg-white/[0.03] border-white/10 text-zinc-300'
+        }`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <i
+            className={`fa-solid fa-text-height text-[10px] shrink-0 ${
+              selectionMetrics?.hasSelection ? 'text-[#00d2ff]' : 'text-zinc-400'
+            }`}
+          ></i>
+          {selectionMetrics?.hasSelection ? (
+            <span className="truncate">
+              সিলেক্টকৃত টেক্সটের ফন্ট সাইজ:{' '}
+              <strong className="font-mono text-[#00d2ff] tabular-nums">
+                {selectionMetrics.isMixedFontSize
+                  ? `${selectionMetrics.minFontSizePx}px – ${selectionMetrics.maxFontSizePx}px`
+                  : `${selectionMetrics.minFontSizePx}px`}
+              </strong>
+              <span className="text-zinc-300/90 ml-1">
+                ({selectionMetrics.isMixedFontSize ? 'মিশ্র সাইজ · ' : ''}
+                {selectionMetrics.selectedCharCount} অক্ষর)
+              </span>
+            </span>
+          ) : selectionMetrics ? (
+            <span className="truncate">
+              কার্সার পজিশনের ফন্ট সাইজ:{' '}
+              <strong className="font-mono text-cyan-300 tabular-nums">
+                {selectionMetrics.minFontSizePx}px
+              </strong>
+              <span className="text-zinc-400 ml-1">(লেখা সিলেক্ট করলে তার সাইজ এখানে দেখাবে)</span>
+            </span>
+          ) : (
+            <span className="truncate">
+              বর্তমান ফন্ট সাইজ:{' '}
+              <strong className="font-mono text-cyan-300 tabular-nums">{currentSize}px</strong>
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* Expandable Swatches Palette */}
       {showColors && (
         <div className="flex items-center flex-wrap gap-1.5 pt-1 border-t border-white/10">
@@ -651,6 +743,7 @@ interface WordEditableSurfaceProps {
   styleConfig: TextStyleConfig;
   onChangeStyle: (next: TextStyleConfig) => void;
   onSelectionStyleChange?: (selStyle: TextStyleConfig | null) => void;
+  onSelectionMetricsChange?: (metrics: SelectionStyleMetrics | null) => void;
   onFocusSurface?: () => void;
   multiline?: boolean;
   rows?: number;
@@ -668,6 +761,7 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
       styleConfig,
       onChangeStyle,
       onSelectionStyleChange,
+      onSelectionMetricsChange,
       onFocusSurface,
       multiline = false,
       rows = 3,
@@ -702,29 +796,97 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
       const el = editorRef.current;
       if (!el) return;
       const { runs, selStart, selEnd, hasSelectionInRoot } = extractRunsAndSelection(el);
+      const baseFieldSize = styleConfig.fontSize ?? defaultFontSizePx;
+
       if (hasSelectionInRoot) {
         savedRangeOffsetsRef.current = {
           start: selStart,
           end: selEnd,
           hasSelection: true,
         };
+      } else {
+        return;
       }
-      if (!onSelectionStyleChange) return;
-      if (hasSelectionInRoot && selEnd > selStart) {
+
+      if (selEnd > selStart) {
         const slice = runs.slice(selStart, selEnd);
-        const first = slice[0];
-        const allSameBold = first && slice.every((r) => r.bold === first.bold);
-        const allSameColor = first && slice.every((r) => r.color === first.color);
-        const allSameSize = first && slice.every((r) => r.fontSize === first.fontSize);
-        onSelectionStyleChange({
+        const nonNewlineRuns = slice.filter((r) => r.ch !== '\n');
+        const targetRuns = nonNewlineRuns.length > 0 ? nonNewlineRuns : slice;
+        const first = targetRuns[0];
+        const allSameBold = first && targetRuns.every((r) => r.bold === first.bold);
+        const allSameColor = first && targetRuns.every((r) => r.color === first.color);
+        const sizes = targetRuns.map((r) => r.fontSize ?? baseFieldSize);
+        const minSize = Math.min(...sizes);
+        const maxSize = Math.max(...sizes);
+        const isMixed = minSize !== maxSize;
+
+        const selStyle: TextStyleConfig = {
           ...(allSameBold && first.bold ? { bold: first.bold } : {}),
           ...(allSameColor && first.color ? { color: first.color } : {}),
-          ...(allSameSize && first.fontSize ? { fontSize: first.fontSize } : {}),
+          ...(!isMixed ? { fontSize: minSize } : {}),
+        };
+
+        onSelectionStyleChange?.(selStyle);
+        onSelectionMetricsChange?.({
+          hasSelection: true,
+          selectedCharCount: targetRuns.length,
+          minFontSizePx: minSize,
+          maxFontSizePx: maxSize,
+          isMixedFontSize: isMixed,
+          style: selStyle,
         });
       } else {
-        onSelectionStyleChange(null);
+        const caretIdx = selStart > 0 ? selStart - 1 : 0;
+        const caretRun = runs[caretIdx];
+        const caretSize = caretRun?.fontSize ?? baseFieldSize;
+        const caretStyle: TextStyleConfig = {
+          ...(caretRun?.bold ? { bold: caretRun.bold } : {}),
+          ...(caretRun?.color ? { color: caretRun.color } : {}),
+          fontSize: caretSize,
+        };
+        onSelectionStyleChange?.(null);
+        onSelectionMetricsChange?.({
+          hasSelection: false,
+          selectedCharCount: 0,
+          minFontSizePx: caretSize,
+          maxFontSizePx: caretSize,
+          isMixedFontSize: false,
+          style: caretStyle,
+        });
       }
     };
+
+    const updateSelectionStateRef = useRef(updateSelectionState);
+    updateSelectionStateRef.current = updateSelectionState;
+
+    // Listen to global selectionchange so mouse drags, double clicks, Ctrl+A, and mobile touch handles update immediately
+    useEffect(() => {
+      const onDocSelectionChange = () => {
+        const el = editorRef.current;
+        if (!el) return;
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const range = sel.getRangeAt(0);
+        if (el.contains(range.commonAncestorContainer)) {
+          updateSelectionStateRef.current();
+        }
+      };
+      document.addEventListener('selectionchange', onDocSelectionChange);
+      return () => {
+        document.removeEventListener('selectionchange', onDocSelectionChange);
+      };
+    }, []);
+
+    // Keep live metrics synced if base field font size changes while caret/selection is inside this editor
+    useEffect(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      if (range && el.contains(range.commonAncestorContainer)) {
+        updateSelectionStateRef.current();
+      }
+    }, [styleConfig.fontSize, defaultFontSizePx]);
 
     const emitFromDom = () => {
       const el = editorRef.current;
@@ -755,6 +917,14 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
             onChangeValue(nextVal);
             onChangeStyle({});
             onSelectionStyleChange?.(null);
+            onSelectionMetricsChange?.({
+              hasSelection: false,
+              selectedCharCount: 0,
+              minFontSizePx: defaultFontSizePx,
+              maxFontSizePx: defaultFontSizePx,
+              isMixedFontSize: false,
+              style: { fontSize: defaultFontSizePx },
+            });
             return true;
           }
 
@@ -802,6 +972,11 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
                 r.fontSize = nextSz;
                 break;
               }
+              case 'setSize': {
+                const nextSz = clampFontSize(action.size) ?? defaultFontSizePx;
+                r.fontSize = nextSz;
+                break;
+              }
               case 'resetAll': {
                 delete r.bold;
                 delete r.color;
@@ -813,6 +988,9 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
 
           const nextVal = runsToTokens(runs);
           lastValueRef.current = nextVal;
+          if (document.activeElement !== el) {
+            el.focus({ preventScroll: true });
+          }
           renderRunsToDom(el, runs, start, end);
           savedRangeOffsetsRef.current = { start, end, hasSelection: true };
           onChangeValue(nextVal);
@@ -820,7 +998,15 @@ export const WordEditableSurface = React.forwardRef<WordEditableHandle, WordEdit
           return true;
         },
       }),
-      [styleConfig, defaultBold, defaultFontSizePx, onChangeValue, onChangeStyle, onSelectionStyleChange]
+      [
+        styleConfig,
+        defaultBold,
+        defaultFontSizePx,
+        onChangeValue,
+        onChangeStyle,
+        onSelectionStyleChange,
+        onSelectionMetricsChange,
+      ]
     );
 
     const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -934,6 +1120,7 @@ interface RichTextEditorFieldProps {
   styleConfig: TextStyleConfig;
   onChangeStyle: (next: TextStyleConfig) => void;
   onSelectionStyleChangeExternal?: (selStyle: TextStyleConfig | null) => void;
+  onSelectionMetricsChangeExternal?: (metrics: SelectionStyleMetrics | null) => void;
   onFocusField?: () => void;
   hideToolbar?: boolean;
   isActiveField?: boolean;
@@ -953,6 +1140,7 @@ export const RichTextEditorField = React.forwardRef<WordEditableHandle, RichText
       styleConfig,
       onChangeStyle,
       onSelectionStyleChangeExternal,
+      onSelectionMetricsChangeExternal,
       onFocusField,
       hideToolbar = false,
       isActiveField = false,
@@ -966,6 +1154,7 @@ export const RichTextEditorField = React.forwardRef<WordEditableHandle, RichText
   ) => {
     const innerSurfaceRef = useRef<WordEditableHandle | null>(null);
     const [selectionStyle, setSelectionStyle] = useState<TextStyleConfig | null>(null);
+    const [selectionMetrics, setSelectionMetrics] = useState<SelectionStyleMetrics | null>(null);
 
     useImperativeHandle(
       ref,
@@ -980,6 +1169,11 @@ export const RichTextEditorField = React.forwardRef<WordEditableHandle, RichText
     const handleSelStyle = (selStyle: TextStyleConfig | null) => {
       setSelectionStyle(selStyle);
       onSelectionStyleChangeExternal?.(selStyle);
+    };
+
+    const handleSelMetrics = (metrics: SelectionStyleMetrics | null) => {
+      setSelectionMetrics(metrics);
+      onSelectionMetricsChangeExternal?.(metrics);
     };
 
     return (
@@ -1005,6 +1199,7 @@ export const RichTextEditorField = React.forwardRef<WordEditableHandle, RichText
             styleConfig={styleConfig}
             onChangeStyle={onChangeStyle}
             activeSelectionStyle={selectionStyle}
+            selectionMetrics={selectionMetrics}
             onSelectionAction={(action) =>
               innerSurfaceRef.current?.applyToolbarAction(action) ?? false
             }
@@ -1021,6 +1216,7 @@ export const RichTextEditorField = React.forwardRef<WordEditableHandle, RichText
           styleConfig={styleConfig}
           onChangeStyle={onChangeStyle}
           onSelectionStyleChange={handleSelStyle}
+          onSelectionMetricsChange={handleSelMetrics}
           onFocusSurface={onFocusField}
           multiline={multiline}
           rows={rows}

@@ -9,6 +9,7 @@ import {
 import {
   CatalogSyncInfo,
   RichTextEditorField,
+  SelectionStyleMetrics,
   SyncStatusBadge,
   TextStyleToolbar,
   ToolbarStyleAction,
@@ -53,6 +54,8 @@ interface HomeShowcaseViewProps {
   isAdmin?: boolean;
   savedOverrides?: HomeTabOverride[];
   onSaveOverrides?: (next: HomeTabOverride[]) => Promise<void> | void;
+  onForceSyncServer?: () => Promise<void> | void;
+  onConnectCloudSync?: () => Promise<void> | void;
   syncInfo?: CatalogSyncInfo;
   showToast?: (msg: string) => void;
 }
@@ -88,7 +91,7 @@ const TAB_GUIDE_ITEMS: TabGuideItem[] = [
     id: 'videos',
     title: 'ভিডিও (টিউটোরিয়াল ও শো)',
     subtitle: 'মাল্টি-প্ল্যাটফর্ম প্লেয়ার ও ফোল্ডার লাইব্রেরি',
-    icon: '/assets/aistudio/veeeeeeeeeeeee_67242494.png',
+    icon: '/assets/aistudio/33333333333333333333333333_1eec2629.png',
     accentHex: '#00d2ff',
     description:
       'এই ট্যাবে ইউটিউব, ফেসবুক ও গুগল ড্রাইভের সমস্ত ম্যাজিক টিউটোরিয়াল এবং স্টেজ শো ভিডিও এক জায়গায় দেখা যায়। ফোল্ডার অনুযায়ী ক্যাটাগরি ফিল্টার ও দ্রুত সার্চের মতো আধুনিক প্লেয়ার সুবিধা রয়েছে। এডমিন লগইন থাকলে নতুন সিঙ্গেল বা বাল্ক ভিডিও ও ফোল্ডার সরাসরি যোগ, এডিট এবং ব্যবস্থাপনা করা যায়। প্রতিটি ভিডিওর সাথে বিস্তারিত নোট ও সরাসরি সোর্স লিংকে দেখার অপশন যুক্ত আছে।',
@@ -118,7 +121,7 @@ const TAB_GUIDE_ITEMS: TabGuideItem[] = [
     id: 'gimmick',
     title: 'ম্যাজিক গিমিক (স্টোর ও অর্ডার)',
     subtitle: 'প্রপস ক্যাটালগ, ছবি/ভিডিও ও হোয়াটসঅ্যাপ অর্ডার',
-    icon: '/assets/aistudio/000000000000000000_85074fd3.png',
+    icon: '/assets/aistudio/111111111111111111_65ba576e.png',
     accentHex: '#f472b6',
     description:
       'পেশাদার ও শৌখিন ম্যাজিশিয়ানদের ব্যবহৃত ম্যাজিক প্রপস ও গিমিক পণ্যের ডিজিটাল শোকেস। প্রতিটি পণ্যের দাম, বিস্তারিত বর্ণনা, ডেমো ছবি ও ভিডিও প্রিভিউ দেখা যায় এবং সরাসরি হোয়াটসঅ্যাপের মাধ্যমে বিক্রেতার সাথে যোগাযোগ করে অর্ডার করা যায়। অ্যাডমিন ও কো-অ্যাডমিন নতুন গিমিক পণ্য ছবি/ভিডিও লিংকসহ তালিকাভুক্ত করতে পারেন এবং গুগল ড্রাইভে সরাসরি ছবি আপলোড সাপোর্টও চালু রয়েছে।',
@@ -178,7 +181,7 @@ const TAB_GUIDE_ITEMS: TabGuideItem[] = [
     id: 'receipt',
     title: 'মানি রিসিট (Money Receipt)',
     subtitle: 'চেক সাইজ রসিদ এডিটর ও লাইভ প্রিভিউ',
-    icon: './assets/aistudio/Money_Logo_2ba717ea.png',
+    icon: '/assets/aistudio/22222222222222222_5f0d6cdf.png',
     accentHex: '#fb7185',
     description:
       'অগ্রিম বা পূর্ণ টাকা গ্রহণের সাথে সাথে প্রিন্ট-রেডি বাংলা মানি রিসিট তৈরি ও ডাউনলোড করার মডিউল। গৃহীত টাকা লিখলেই স্বয়ংক্রিয়ভাবে বাংলা কথায় রূপান্তর হয় এবং বকেয়া ০ দিলে স্ট্যাটাস "সম্পূর্ণ পরিশোধিত" হয়ে যায়। পূর্বের বিল থেকে ডেটা ইমপোর্ট, ক্যাশ/চেক/বিকাশ সিলেকশন, ট্রান্সপারেন্ট PNG লোগো-স্বাক্ষর-ওয়াটারমার্ক পজিশনিং, শেষ ৫টি রিসিট কুইক-লোড এবং A4 টপ-১/৩ অংশে প্রিন্টযোগ্য PDF এক্সপোর্ট সুবিধা পাবেন।',
@@ -225,10 +228,13 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
   isAdmin = false,
   savedOverrides = [],
   onSaveOverrides,
+  onForceSyncServer,
+  onConnectCloudSync,
   syncInfo,
   showToast,
 }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Editor modal state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -244,6 +250,14 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
   const [isDirty, setIsDirty] = useState(false);
   const [activeField, setActiveField] = useState<ActiveEditorField>('description');
   const [selStyleByField, setSelStyleByField] = useState<Record<ActiveEditorField, TextStyleConfig | null>>({
+    title: null,
+    subtitle: null,
+    description: null,
+    highlights: null,
+  });
+  const [selMetricsByField, setSelMetricsByField] = useState<
+    Record<ActiveEditorField, SelectionStyleMetrics | null>
+  >({
     title: null,
     subtitle: null,
     description: null,
@@ -306,6 +320,7 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
     if (!isAdmin) return;
     setIsDirty(false);
     setSelStyleByField({ title: null, subtitle: null, description: null, highlights: null });
+    setSelMetricsByField({ title: null, subtitle: null, description: null, highlights: null });
     if (targetId === 'intro') {
       setEditingId('intro');
       setDraftTitle(resolvedIntro.title);
@@ -402,6 +417,87 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
     await persistCurrentDraft(true);
   };
 
+  const handleCloseModal = async () => {
+    if (isSaving) return;
+    if (isDirty && autoSyncEnabled) {
+      await persistCurrentDraft(true);
+      return;
+    }
+    setIsDirty(false);
+    setEditingId(null);
+  };
+
+  const handleExportBackup = () => {
+    try {
+      const payload = {
+        type: 'midnight_magician_home_tabs_v1',
+        exportedAt: new Date().toISOString(),
+        homeTabs: savedOverrides,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `home-text-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast?.('হোম পেজের টেক্সট ব্যাকআপ (JSON) ডাউনলোড হয়েছে!');
+    } catch {
+      showToast?.('ব্যাকআপ ডাউনলোড করা যায়নি।');
+    }
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isAdmin || !onSaveOverrides) return;
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw) as unknown;
+      const candidateList = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { homeTabs?: unknown }).homeTabs)
+          ? (parsed as { homeTabs: unknown[] }).homeTabs
+          : null;
+      if (!candidateList) {
+        showToast?.('সঠিক হোম টেক্সট ব্যাকআপ ফাইল নয়।');
+        return;
+      }
+      const cleaned: HomeTabOverride[] = candidateList
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item) => {
+          const id = typeof item.id === 'string' ? item.id.slice(0, 64) : '';
+          const title = typeof item.title === 'string' ? item.title.slice(0, 500) : '';
+          const subtitle = typeof item.subtitle === 'string' ? item.subtitle.slice(0, 500) : '';
+          const description = typeof item.description === 'string' ? item.description.slice(0, 6000) : '';
+          const highlights = Array.isArray(item.highlights)
+            ? item.highlights.filter((h): h is string => typeof h === 'string').slice(0, 20)
+            : [];
+          const styles =
+            item.styles && typeof item.styles === 'object'
+              ? cleanStylesObject(item.styles as HomeTabStyles)
+              : undefined;
+          return {
+            id,
+            title,
+            subtitle,
+            description,
+            highlights,
+            ...(styles ? { styles } : {}),
+            updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toLocaleDateString('bn-BD'),
+          };
+        })
+        .filter((item) => item.id.length > 0);
+
+      await onSaveOverrides(cleaned);
+      showToast?.(`${cleaned.length}টি হোম ট্যাবের টেক্সট সফলভাবে রিস্টোর ও সিঙ্ক হয়েছে!`);
+    } catch (err) {
+      showToast?.(err instanceof Error ? err.message : 'ব্যাকআপ ইমপোর্ট করতে সমস্যা হয়েছে।');
+    }
+  };
+
   const handleResetToDefault = async () => {
     if (!isAdmin || !editingId || !onSaveOverrides) return;
     setIsSaving(true);
@@ -472,6 +568,63 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
           {isAdmin && (
             <div className="flex items-center gap-2 flex-wrap">
               <SyncStatusBadge syncInfo={syncInfo} compact />
+              {!syncInfo?.cloudConnected && onConnectCloudSync && (
+                <button
+                  type="button"
+                  onClick={() => void onConnectCloudSync()}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-400 text-emerald-200 hover:text-[#051f17] border border-emerald-400/40 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title="স্থায়ী ক্লাউড ডাটাবেসে সংরক্ষণের জন্য গুগল দিয়ে সংযোগ করুন"
+                >
+                  <i className="fa-brands fa-google text-[10px]"></i>
+                  <span>ক্লাউড সিঙ্ক চালু</span>
+                </button>
+              )}
+              {(syncInfo?.status === 'local_only' || syncInfo?.status === 'error') &&
+                onForceSyncServer && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await onForceSyncServer();
+                        showToast?.('হোম ও সাইট টেক্সট সার্ভারে/ক্লাউডে সিঙ্ক সম্পন্ন হয়েছে!');
+                      } catch (err) {
+                        showToast?.(
+                          err instanceof Error ? err.message : 'সিঙ্ক ব্যর্থ হয়েছে।'
+                        );
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-400 text-cyan-200 hover:text-[#07151f] border border-cyan-400/40 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="এখনই ক্লাউড ডাটাবেস ও সার্ভারে সিঙ্ক করুন"
+                  >
+                    <i className="fa-solid fa-cloud-arrow-up text-[10px]"></i>
+                    <span>এখনই সিঙ্ক</span>
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-zinc-200 border border-white/15 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="হোম টেক্সট ব্যাকআপ ডাউনলোড (JSON)"
+              >
+                <i className="fa-solid fa-download text-[10px]"></i>
+                <span>ব্যাকআপ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupFileInputRef.current?.click()}
+                className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 text-zinc-200 border border-white/15 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="আগের ব্যাকআপ ফাইল (JSON) থেকে রিস্টোর করুন"
+              >
+                <i className="fa-solid fa-upload text-[10px]"></i>
+                <span>রিস্টোর</span>
+              </button>
+              <input
+                ref={backupFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={handleImportBackup}
+              />
               <button
                 type="button"
                 onClick={() => openEditor('intro')}
@@ -628,7 +781,8 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => setEditingId(null)}
+                disabled={isSaving}
+                onClick={() => void handleCloseModal()}
               >
                 &times;
               </button>
@@ -671,6 +825,16 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                   ) : (
                     <SyncStatusBadge syncInfo={syncInfo} compact />
                   )}
+                  {!syncInfo?.cloudConnected && onConnectCloudSync && (
+                    <button
+                      type="button"
+                      onClick={() => void onConnectCloudSync()}
+                      className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-400 text-emerald-200 hover:text-[#051f17] border border-emerald-400/40 cursor-pointer transition-colors flex items-center gap-1"
+                    >
+                      <i className="fa-brands fa-google text-[9px]"></i>
+                      <span>ক্লাউড সংযোগ</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -681,6 +845,7 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                   setDraftStyles((prev) => ({ ...prev, [activeField]: next }));
                 }}
                 activeSelectionStyle={selStyleByField[activeField]}
+                selectionMetrics={selMetricsByField[activeField]}
                 onSelectionAction={handleFrozenToolbarSelectionAction}
                 defaultFontSizePx={activeFieldDefaultPx}
                 defaultBold={activeField === 'title'}
@@ -706,6 +871,9 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                 onSelectionStyleChangeExternal={(sel) =>
                   setSelStyleByField((prev) => ({ ...prev, title: sel }))
                 }
+                onSelectionMetricsChangeExternal={(metrics) =>
+                  setSelMetricsByField((prev) => ({ ...prev, title: metrics }))
+                }
                 onFocusField={() => setActiveField('title')}
                 isActiveField={activeField === 'title'}
                 hideToolbar
@@ -728,6 +896,9 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                 }}
                 onSelectionStyleChangeExternal={(sel) =>
                   setSelStyleByField((prev) => ({ ...prev, subtitle: sel }))
+                }
+                onSelectionMetricsChangeExternal={(metrics) =>
+                  setSelMetricsByField((prev) => ({ ...prev, subtitle: metrics }))
                 }
                 onFocusField={() => setActiveField('subtitle')}
                 isActiveField={activeField === 'subtitle'}
@@ -754,6 +925,9 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                     }}
                     onSelectionStyleChangeExternal={(sel) =>
                       setSelStyleByField((prev) => ({ ...prev, description: sel }))
+                    }
+                    onSelectionMetricsChangeExternal={(metrics) =>
+                      setSelMetricsByField((prev) => ({ ...prev, description: metrics }))
                     }
                     onFocusField={() => setActiveField('description')}
                     isActiveField={activeField === 'description'}
@@ -814,6 +988,9 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                               onSelectionStyleChange={(selStyle) => {
                                 setSelStyleByField((prev) => ({ ...prev, highlights: selStyle }));
                               }}
+                              onSelectionMetricsChange={(metrics) => {
+                                setSelMetricsByField((prev) => ({ ...prev, highlights: metrics }));
+                              }}
                               onFocusSurface={() => {
                                 setActiveField('highlights');
                                 setActiveHighlightIdx(idx);
@@ -860,9 +1037,10 @@ export const HomeShowcaseView: React.FC<HomeShowcaseViewProps> = ({
                 <button
                   type="button"
                   className="btn-cancel"
-                  onClick={() => setEditingId(null)}
+                  disabled={isSaving}
+                  onClick={() => void handleCloseModal()}
                 >
-                  বন্ধ করুন
+                  {isDirty && autoSyncEnabled ? 'সেভ ও বন্ধ করুন' : 'বন্ধ করুন'}
                 </button>
                 <button type="submit" className="btn-submit" disabled={isSaving}>
                   {isSaving ? 'সিঙ্ক হচ্ছে...' : 'সংরক্ষণ করুন'}

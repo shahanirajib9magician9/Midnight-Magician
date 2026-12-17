@@ -7,6 +7,7 @@ import {
   deleteDoc,
   doc,
   query,
+  limit,
   getDocs,
   getDocFromServer,
 } from 'firebase/firestore';
@@ -14,6 +15,7 @@ import {
   adminAuth,
   adminAuthConfigured,
   db,
+  legacyDb,
   testConnection,
   handleFirestoreError,
   OperationType,
@@ -21,6 +23,7 @@ import {
   connectGoogleWorkspace,
   getWorkspaceAccessToken,
   clearWorkspaceAccessToken,
+  signInCloudAdminWithGoogle,
 } from '../firebase';
 import {
   uploadImageToDriveFolder,
@@ -54,6 +57,7 @@ import { BusinessProposalView } from './BusinessProposalView';
 import { BudgetProposalView } from './BudgetProposalView';
 import { SiteTextManager, SiteTextRule } from './SiteTextManager';
 import { CatalogSyncInfo } from './RichTextEditorField';
+import { sanitizeTextStyleConfig } from '../utils/richTextFormatting';
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -133,6 +137,7 @@ const initialDefaultContacts: MagicianContact[] = [
 ];
 
 const OWNER_EMAIL = 'shahanirajib9@gmail.com';
+const FIREBASE_OWNER_EMAIL = 'rajib.matador@gmail.com';
 
 const initialDefaultVideos: TutorialVideo[] = [
   { id: 'TDK_gm1Flyk', name: 'ব্যাগ', youtubeId: 'TDK_gm1Flyk', folder: 'শাহানী রাজীব' },
@@ -263,7 +268,7 @@ const STANDALONE_APP_META: Record<
 > = {
   videos: {
     title: 'Midnight Magician — ভিডিও',
-    logo: '/assets/aistudio/veeeeeeeeeeeee_67242494.png',
+    logo: '/assets/aistudio/33333333333333333333333333_1eec2629.png',
     tab: 'videos',
   },
   books: {
@@ -283,7 +288,7 @@ const STANDALONE_APP_META: Record<
   },
   gimmick: {
     title: 'Midnight Magician — Gimmick',
-    logo: '/assets/aistudio/000000000000000000_85074fd3.png',
+    logo: '/assets/aistudio/111111111111111111_65ba576e.png',
     tab: 'gimmick',
   },
   bill: {
@@ -293,7 +298,7 @@ const STANDALONE_APP_META: Record<
   },
   receipt: {
     title: 'মানি রিসিট (Money Receipt)',
-    logo: './assets/aistudio/Money_Logo_2ba717ea.png',
+    logo: '/assets/aistudio/22222222222222222_5f0d6cdf.png',
     tab: 'receipt',
   },
   portfolio: {
@@ -418,8 +423,17 @@ export const RajTutorial: React.FC = () => {
   const [authRole, setAuthRole] = useState<AuthRole>('none');
   const [loggedInEmail, setLoggedInEmail] = useState('');
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [isCloudAdminConnected, setIsCloudAdminConnected] = useState<boolean>(() =>
+    Boolean(adminAuth.currentUser?.emailVerified)
+  );
   const adminTokenRef = useRef<string | null>(null);
   adminTokenRef.current = adminToken;
+  const homeTabOverridesRef = useRef<HomeTabOverride[]>(homeTabOverrides);
+  homeTabOverridesRef.current = homeTabOverrides;
+  const siteTextRulesRef = useRef<SiteTextRule[]>(siteTextRules);
+  siteTextRulesRef.current = siteTextRules;
+  const firestoreHomeHasDataRef = useRef(false);
+  const firestoreTextsHasDataRef = useRef(false);
   const [adminStatus, setAdminStatus] = useState<{
     adminEmail: string;
     needsSetup: boolean;
@@ -720,12 +734,76 @@ export const RajTutorial: React.FC = () => {
               createdAt: data.createdAt || '',
             });
           });
+          if (list.length <= 2 && legacyDb && !serverCatalogLocksRef.current.contacts) {
+            try {
+              const legacySnap = await getDocs(collection(legacyDb, 'contacts'));
+              if (legacySnap.size > list.length) {
+                const legacyList: MagicianContact[] = legacySnap.docs.map((docSnap) => {
+                  const data = docSnap.data();
+                  return {
+                    id: docSnap.id,
+                    name: data.name || 'ম্যাজিসিয়ান',
+                    photo: data.photo || '',
+                    phone: data.phone || '',
+                    email: data.email || '',
+                    facebook: data.facebook || '',
+                    youtube: data.youtube || '',
+                    website: data.website || '',
+                    otherInfo: data.otherInfo || '',
+                    createdAt: data.createdAt || '',
+                  };
+                });
+                if (!serverCatalogLocksRef.current.contacts) {
+                  setContacts(legacyList);
+                  if (legacyList.length > 0 && !selectedContactId) {
+                    setSelectedContactId(legacyList[0].id);
+                  }
+                  try {
+                    localStorage.setItem('raj_tutorial_contacts_v1', JSON.stringify(legacyList));
+                  } catch {
+                    // ignore
+                  }
+                }
+                return;
+              }
+            } catch {
+              // ignore
+            }
+          }
           setContacts(list);
           if (list.length > 0 && !selectedContactId) {
             setSelectedContactId(list[0].id);
           }
           try {
             localStorage.setItem('raj_tutorial_contacts_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+        } else if (legacyDb && !serverCatalogLocksRef.current.contacts) {
+          try {
+            const legacySnap = await getDocs(collection(legacyDb, 'contacts'));
+            if (!legacySnap.empty && !serverCatalogLocksRef.current.contacts) {
+              const legacyList: MagicianContact[] = legacySnap.docs.map((docSnap) => {
+                const data = docSnap.data();
+                return {
+                  id: docSnap.id,
+                  name: data.name || 'ম্যাজিসিয়ান',
+                  photo: data.photo || '',
+                  phone: data.phone || '',
+                  email: data.email || '',
+                  facebook: data.facebook || '',
+                  youtube: data.youtube || '',
+                  website: data.website || '',
+                  otherInfo: data.otherInfo || '',
+                  createdAt: data.createdAt || '',
+                };
+              });
+              setContacts(legacyList);
+              if (legacyList.length > 0 && !selectedContactId) {
+                setSelectedContactId(legacyList[0].id);
+              }
+              return;
+            }
           } catch {
             // ignore
           }
@@ -1239,6 +1317,8 @@ export const RajTutorial: React.FC = () => {
     home_tabs: false,
   });
 
+  const serverMissingCollectionsRef = useRef<Set<string>>(new Set());
+
   const syncCatalogCollection = async (
     collectionName:
       | 'videos'
@@ -1260,6 +1340,7 @@ export const RajTutorial: React.FC = () => {
     }
     const token = adminTokenRef.current;
     if (!token) {
+      serverMissingCollectionsRef.current.add(collectionName);
       setCatalogSyncInfo({ status: 'local_only' });
       return;
     }
@@ -1273,19 +1354,318 @@ export const RajTutorial: React.FC = () => {
         },
         body: JSON.stringify({ items }),
       });
+      if (res.status === 401) {
+        serverMissingCollectionsRef.current.add(collectionName);
+        setAdminToken(null);
+        adminTokenRef.current = null;
+        if (!adminAuth.currentUser) {
+          setAuthRole('none');
+          setLoggedInEmail('');
+        }
+        setCatalogSyncInfo((prev) => ({
+          status: prev.cloudConnected ? 'synced' : 'local_only',
+          cloudConnected: prev.cloudConnected,
+          lastSyncedAt: prev.lastSyncedAt,
+        }));
+        if (!adminAuth.currentUser) {
+          throw new Error('এডমিন সেশনের মেয়াদ শেষ বা সার্ভার রিস্টার্ট হয়েছে। সার্ভারে সিঙ্ক করতে আবার লগইন করুন।');
+        }
+        return;
+      }
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        setCatalogSyncInfo((prev) => ({ status: 'error', lastSyncedAt: prev.lastSyncedAt }));
+        setCatalogSyncInfo((prev) => ({
+          status: 'error',
+          cloudConnected: prev.cloudConnected,
+          lastSyncedAt: prev.lastSyncedAt,
+        }));
         throw new Error(errData?.error || 'সার্ভারে সংরক্ষণ ব্যর্থ হয়েছে।');
+      }
+      serverMissingCollectionsRef.current.delete(collectionName);
+      const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setCatalogSyncInfo((prev) => ({
+        status: 'synced',
+        cloudConnected: prev.cloudConnected,
+        lastSyncedAt: timeLabel,
+      }));
+    } catch (err) {
+      if (adminTokenRef.current) {
+        setCatalogSyncInfo((prev) => ({
+          status: 'error',
+          cloudConnected: prev.cloudConnected,
+          lastSyncedAt: prev.lastSyncedAt,
+        }));
+      }
+      throw err;
+    }
+  };
+
+  const sanitizeDocSlugId = (rawId: string, maxLen: number) => {
+    const cleaned = rawId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, maxLen);
+    return cleaned || `item_${Date.now().toString(36)}`;
+  };
+
+  const serializeHomeTabForFirestore = (item: HomeTabOverride) => {
+    const id = sanitizeDocSlugId(item.id, 64);
+    const cleanStyles: Record<string, unknown> = {};
+    if (item.styles) {
+      for (const k of ['title', 'subtitle', 'description', 'highlights'] as const) {
+        const st = sanitizeTextStyleConfig(item.styles[k]);
+        if (st) cleanStyles[k] = st;
+      }
+    }
+    const cleanHighlights = Array.isArray(item.highlights)
+      ? item.highlights
+          .filter((h): h is string => typeof h === 'string')
+          .slice(0, 20)
+          .map((h) => h.slice(0, 1000))
+      : [];
+    return {
+      id,
+      title: String(item.title || '').slice(0, 500),
+      subtitle: String(item.subtitle || '').slice(0, 500),
+      description: String(item.description || '').slice(0, 6000),
+      highlights: cleanHighlights,
+      ...(Object.keys(cleanStyles).length > 0 ? { styles: cleanStyles } : {}),
+      ...(item.updatedAt ? { updatedAt: String(item.updatedAt).slice(0, 100) } : {}),
+    };
+  };
+
+  const serializeSiteTextForFirestore = (rule: SiteTextRule) => {
+    const id = sanitizeDocSlugId(rule.id, 128);
+    const cleanStyle = sanitizeTextStyleConfig(rule.style);
+    return {
+      id,
+      original: String(rule.original || '').trim().slice(0, 4000) || '_',
+      replacement: String(rule.replacement || '').slice(0, 4000),
+      ...(cleanStyle ? { style: cleanStyle } : {}),
+      ...(rule.updatedAt ? { updatedAt: String(rule.updatedAt).slice(0, 100) } : {}),
+    };
+  };
+
+  const writeHomeTabsToFirestore = async (
+    prevList: HomeTabOverride[],
+    nextList: HomeTabOverride[]
+  ): Promise<boolean> => {
+    if (!adminAuth.currentUser?.emailVerified) return false;
+    const prevById = new Map(prevList.map((it) => [sanitizeDocSlugId(it.id, 64), serializeHomeTabForFirestore(it)]));
+    const nextIds = new Set<string>();
+    try {
+      for (const item of nextList) {
+        const payload = serializeHomeTabForFirestore(item);
+        nextIds.add(payload.id);
+        const prevSerialized = prevById.get(payload.id);
+        if (!prevSerialized || JSON.stringify(prevSerialized) !== JSON.stringify(payload)) {
+          await setDoc(doc(db, 'home_tabs', payload.id), payload);
+        }
+      }
+      for (const oldId of prevById.keys()) {
+        if (!nextIds.has(oldId)) {
+          await deleteDoc(doc(db, 'home_tabs', oldId));
+        }
+      }
+      firestoreHomeHasDataRef.current = nextList.length > 0;
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'home_tabs');
+      throw error;
+    }
+  };
+
+  const writeSiteTextsToFirestore = async (
+    prevList: SiteTextRule[],
+    nextList: SiteTextRule[]
+  ): Promise<boolean> => {
+    if (!adminAuth.currentUser?.emailVerified) return false;
+    const prevById = new Map(prevList.map((it) => [sanitizeDocSlugId(it.id, 128), serializeSiteTextForFirestore(it)]));
+    const nextIds = new Set<string>();
+    try {
+      for (const rule of nextList) {
+        if (!rule.original?.trim()) continue;
+        const payload = serializeSiteTextForFirestore(rule);
+        nextIds.add(payload.id);
+        const prevSerialized = prevById.get(payload.id);
+        if (!prevSerialized || JSON.stringify(prevSerialized) !== JSON.stringify(payload)) {
+          await setDoc(doc(db, 'site_texts', payload.id), payload);
+        }
+      }
+      for (const oldId of prevById.keys()) {
+        if (!nextIds.has(oldId)) {
+          await deleteDoc(doc(db, 'site_texts', oldId));
+        }
+      }
+      firestoreTextsHasDataRef.current = nextList.length > 0;
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'site_texts');
+      throw error;
+    }
+  };
+
+  const persistHomeTabOverrides = async (nextOverrides: HomeTabOverride[]) => {
+    const prevOverrides = homeTabOverridesRef.current;
+    setHomeTabOverrides(nextOverrides);
+    try {
+      localStorage.setItem('raj_home_tabs_v1', JSON.stringify(nextOverrides));
+    } catch {
+      // ignore
+    }
+
+    let savedToCloud = false;
+    if (isCloudAdminConnected && adminAuth.currentUser?.emailVerified) {
+      setCatalogSyncInfo((prev) => ({
+        status: 'syncing',
+        cloudConnected: true,
+        lastSyncedAt: prev.lastSyncedAt,
+      }));
+      try {
+        savedToCloud = await writeHomeTabsToFirestore(prevOverrides, nextOverrides);
+      } catch {
+        setCatalogSyncInfo((prev) => ({
+          status: 'error',
+          cloudConnected: true,
+          lastSyncedAt: prev.lastSyncedAt,
+        }));
+        throw new Error('ক্লাউড ডাটাবেসে সেভ করতে সমস্যা হয়েছে। গুগল অ্যাডমিন অ্যাকাউন্ট যাচাই করুন।');
+      }
+    }
+
+    if (adminTokenRef.current) {
+      try {
+        await syncCatalogCollection('home_tabs', nextOverrides, 'raj_home_tabs_v1');
+      } catch (err) {
+        if (!savedToCloud) throw err;
+      }
+    }
+
+    if (savedToCloud) {
+      const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setCatalogSyncInfo({ status: 'synced', cloudConnected: true, lastSyncedAt: timeLabel });
+    } else if (!adminTokenRef.current) {
+      setCatalogSyncInfo({ status: 'local_only', cloudConnected: false });
+    }
+  };
+
+  const persistSiteTextRules = async (nextRules: SiteTextRule[]) => {
+    const prevRules = siteTextRulesRef.current;
+    setSiteTextRules(nextRules);
+    try {
+      localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(nextRules));
+    } catch {
+      // ignore
+    }
+
+    let savedToCloud = false;
+    if (isCloudAdminConnected && adminAuth.currentUser?.emailVerified) {
+      setCatalogSyncInfo((prev) => ({
+        status: 'syncing',
+        cloudConnected: true,
+        lastSyncedAt: prev.lastSyncedAt,
+      }));
+      try {
+        savedToCloud = await writeSiteTextsToFirestore(prevRules, nextRules);
+      } catch {
+        setCatalogSyncInfo((prev) => ({
+          status: 'error',
+          cloudConnected: true,
+          lastSyncedAt: prev.lastSyncedAt,
+        }));
+        throw new Error('ক্লাউড ডাটাবেসে সাইট টেক্সট সেভ করতে সমস্যা হয়েছে।');
+      }
+    }
+
+    if (adminTokenRef.current) {
+      try {
+        await syncCatalogCollection('site_texts', nextRules, 'raj_site_text_rules_v1');
+      } catch (err) {
+        if (!savedToCloud) throw err;
+      }
+    }
+
+    if (savedToCloud) {
+      const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setCatalogSyncInfo({ status: 'synced', cloudConnected: true, lastSyncedAt: timeLabel });
+    } else if (!adminTokenRef.current) {
+      setCatalogSyncInfo({ status: 'local_only', cloudConnected: false });
+    }
+  };
+
+  const handleConnectCloudAdmin = async () => {
+    setLoginError('');
+    setIsSubmittingAuth(true);
+    try {
+      const user = await signInCloudAdminWithGoogle();
+      const email = (user.email || '').trim().toLowerCase();
+      let authorized = Boolean(
+        user.emailVerified &&
+          (email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase())
+      );
+      if (!authorized && user.emailVerified && user.email) {
+        try {
+          const snap = await getDocFromServer(doc(db, 'admin_access', user.email));
+          authorized = snap.exists();
+        } catch {
+          authorized = false;
+        }
+      }
+      if (!authorized) {
+        await signOut(adminAuth).catch(() => {});
+        const msg = `অননুমোদিত ইমেইল (${user.email || ''})। ক্লাউড ডাটাবেস এডিটের জন্য ${FIREBASE_OWNER_EMAIL} দিয়ে লগইন করুন।`;
+        setLoginError(msg);
+        showToast(msg);
+        return;
+      }
+      setIsCloudAdminConnected(true);
+      if (!adminTokenRef.current) {
+        setAuthRole(
+          email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase()
+            ? 'main_admin'
+            : 'co_admin'
+        );
+        setLoggedInEmail(user.email || FIREBASE_OWNER_EMAIL);
+      }
+      setIsLoginModalOpen(false);
+
+      // Push any existing local/server home tabs & site texts straight into Cloud Firestore
+      let migrated = false;
+      if (homeTabOverridesRef.current.length > 0) {
+        await writeHomeTabsToFirestore([], homeTabOverridesRef.current);
+        migrated = true;
+      }
+      if (siteTextRulesRef.current.length > 0) {
+        await writeSiteTextsToFirestore([], siteTextRulesRef.current);
+        migrated = true;
       }
       const timeLabel = new Date().toLocaleTimeString('bn-BD', {
         hour: '2-digit',
         minute: '2-digit',
       });
-      setCatalogSyncInfo({ status: 'synced', lastSyncedAt: timeLabel });
+      setCatalogSyncInfo({
+        status: migrated ? 'synced' : 'idle',
+        cloudConnected: true,
+        ...(migrated ? { lastSyncedAt: timeLabel } : {}),
+      });
+      showToast('ক্লাউড ডাটাবেস (Firestore) সংযুক্ত ও সিঙ্ক হয়েছে!');
     } catch (err) {
-      setCatalogSyncInfo((prev) => ({ status: 'error', lastSyncedAt: prev.lastSyncedAt }));
-      throw err;
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('গুগল লগইন বাতিল করা হয়েছে।');
+      } else {
+        const msg = 'গুগল ক্লাউড লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।';
+        setLoginError(msg);
+        showToast(msg);
+      }
+    } finally {
+      setIsSubmittingAuth(false);
     }
   };
 
@@ -1317,24 +1697,31 @@ export const RajTutorial: React.FC = () => {
         if (!cat) return;
         if (Array.isArray(cat.videos)) {
           serverCatalogLocksRef.current.videos = true;
+          serverMissingCollectionsRef.current.delete('videos');
           setVideos(cat.videos);
           try {
             localStorage.setItem('raj_tutorial_videos', JSON.stringify(cat.videos));
           } catch {
             // ignore
           }
+        } else {
+          serverMissingCollectionsRef.current.add('videos');
         }
         if (Array.isArray(cat.folders)) {
           serverCatalogLocksRef.current.folders = true;
+          serverMissingCollectionsRef.current.delete('folders');
           setFolders(cat.folders);
           try {
             localStorage.setItem('raj_tutorial_folders_v2', JSON.stringify(cat.folders));
           } catch {
             // ignore
           }
+        } else {
+          serverMissingCollectionsRef.current.add('folders');
         }
         if (Array.isArray(cat.books)) {
           serverCatalogLocksRef.current.books = true;
+          serverMissingCollectionsRef.current.delete('books');
           const cleanedBooks = (cat.books as TutorialBook[]).filter((b) => !isRemovedBook(b));
           setBooks(cleanedBooks);
           try {
@@ -1342,49 +1729,230 @@ export const RajTutorial: React.FC = () => {
           } catch {
             // ignore
           }
+        } else {
+          serverMissingCollectionsRef.current.add('books');
         }
         if (Array.isArray(cat.book_folders)) {
           serverCatalogLocksRef.current.book_folders = true;
+          serverMissingCollectionsRef.current.delete('book_folders');
           setBookFolders(cat.book_folders);
           try {
             localStorage.setItem('raj_tutorial_book_folders_v3', JSON.stringify(cat.book_folders));
           } catch {
             // ignore
           }
+        } else {
+          serverMissingCollectionsRef.current.add('book_folders');
         }
         if (Array.isArray(cat.contacts)) {
           serverCatalogLocksRef.current.contacts = true;
+          serverMissingCollectionsRef.current.delete('contacts');
           setContacts(cat.contacts);
           try {
             localStorage.setItem('raj_tutorial_contacts_v1', JSON.stringify(cat.contacts));
           } catch {
             // ignore
           }
+        } else {
+          serverMissingCollectionsRef.current.add('contacts');
         }
         if (Array.isArray(cat.gimmicks)) {
           serverCatalogLocksRef.current.gimmicks = true;
+          serverMissingCollectionsRef.current.delete('gimmicks');
           setServerGimmicks(cat.gimmicks as GimmickProduct[]);
+        } else {
+          serverMissingCollectionsRef.current.add('gimmicks');
         }
+        let hasLocalOnlyUnsynced = false;
         if (Array.isArray(cat.site_texts)) {
           serverCatalogLocksRef.current.site_texts = true;
-          setSiteTextRules(cat.site_texts as SiteTextRule[]);
+          serverMissingCollectionsRef.current.delete('site_texts');
+          if (!firestoreTextsHasDataRef.current) {
+            setSiteTextRules(cat.site_texts as SiteTextRule[]);
+            try {
+              localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(cat.site_texts));
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          serverMissingCollectionsRef.current.add('site_texts');
           try {
-            localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(cat.site_texts));
+            const localTexts = JSON.parse(localStorage.getItem('raj_site_text_rules_v1') || '[]');
+            if (Array.isArray(localTexts) && localTexts.length > 0) hasLocalOnlyUnsynced = true;
           } catch {
             // ignore
           }
         }
         if (Array.isArray(cat.home_tabs)) {
           serverCatalogLocksRef.current.home_tabs = true;
-          setHomeTabOverrides(cat.home_tabs as HomeTabOverride[]);
+          serverMissingCollectionsRef.current.delete('home_tabs');
+          if (!firestoreHomeHasDataRef.current) {
+            setHomeTabOverrides(cat.home_tabs as HomeTabOverride[]);
+            try {
+              localStorage.setItem('raj_home_tabs_v1', JSON.stringify(cat.home_tabs));
+            } catch {
+              // ignore
+            }
+          }
+        } else {
+          serverMissingCollectionsRef.current.add('home_tabs');
           try {
-            localStorage.setItem('raj_home_tabs_v1', JSON.stringify(cat.home_tabs));
+            const localTabs = JSON.parse(localStorage.getItem('raj_home_tabs_v1') || '[]');
+            if (Array.isArray(localTabs) && localTabs.length > 0) hasLocalOnlyUnsynced = true;
           } catch {
             // ignore
           }
         }
+        if (hasLocalOnlyUnsynced && !adminAuth.currentUser) {
+          setCatalogSyncInfo((prev) => ({ ...prev, status: 'local_only' }));
+        }
       })
       .catch(() => {});
+  }, []);
+
+  // Re-hydrate empty server catalog collections automatically from browser storage once Admin signs in
+  useEffect(() => {
+    if (!adminToken) return;
+    const rehydrateAfterLogin = async () => {
+      let syncedAny = false;
+      try {
+        if (serverMissingCollectionsRef.current.has('home_tabs') && homeTabOverridesRef.current.length > 0) {
+          await syncCatalogCollection('home_tabs', homeTabOverridesRef.current, 'raj_home_tabs_v1');
+          syncedAny = true;
+        }
+        if (serverMissingCollectionsRef.current.has('site_texts') && siteTextRulesRef.current.length > 0) {
+          await syncCatalogCollection('site_texts', siteTextRulesRef.current, 'raj_site_text_rules_v1');
+          syncedAny = true;
+        }
+        if (serverMissingCollectionsRef.current.has('videos')) {
+          const localVideos = JSON.parse(localStorage.getItem('raj_tutorial_videos') || '[]');
+          if (Array.isArray(localVideos) && localVideos.length > 2) {
+            await syncCatalogCollection('videos', localVideos, 'raj_tutorial_videos');
+            syncedAny = true;
+          }
+        }
+        if (serverMissingCollectionsRef.current.has('folders')) {
+          const localFolders = JSON.parse(localStorage.getItem('raj_tutorial_folders_v2') || '[]');
+          if (Array.isArray(localFolders) && localFolders.length > 1) {
+            await syncCatalogCollection('folders', localFolders, 'raj_tutorial_folders_v2');
+            syncedAny = true;
+          }
+        }
+        if (serverMissingCollectionsRef.current.has('books')) {
+          const localBooks = JSON.parse(localStorage.getItem('raj_tutorial_books_v3') || '[]');
+          if (Array.isArray(localBooks) && localBooks.length > 0) {
+            await syncCatalogCollection('books', localBooks, 'raj_tutorial_books_v3');
+            syncedAny = true;
+          }
+        }
+        if (serverMissingCollectionsRef.current.has('gimmicks')) {
+          const localGimmicks = JSON.parse(localStorage.getItem('raj_tutorial_gimmicks_v1') || '[]');
+          if (Array.isArray(localGimmicks) && localGimmicks.length > 0) {
+            await syncCatalogCollection('gimmicks', localGimmicks, 'raj_tutorial_gimmicks_v1');
+            syncedAny = true;
+          }
+        }
+        if (syncedAny) {
+          showToast('আপনার লোকাল সেভ করা হোম ও ক্যাটালগ তথ্য সার্ভারে পুনরায় সিঙ্ক হয়েছে!');
+        }
+      } catch {
+        // ignore; badge displays sync error/local_only
+      }
+    };
+    void rehydrateAfterLogin();
+  }, [adminToken]);
+
+  // Listen to permanent Cloud Firestore 'home_tabs' collection (for all visitors & cross-device sync)
+  useEffect(() => {
+    const htQuery = query(collection(db, 'home_tabs'), limit(50));
+    const unsubscribe = onSnapshot(
+      htQuery,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          firestoreHomeHasDataRef.current = true;
+          const list: HomeTabOverride[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            list.push({
+              id: docSnap.id,
+              title: typeof d.title === 'string' ? d.title : '',
+              subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
+              description: typeof d.description === 'string' ? d.description : '',
+              highlights: Array.isArray(d.highlights)
+                ? d.highlights.filter((h: unknown): h is string => typeof h === 'string')
+                : [],
+              ...(d.styles && typeof d.styles === 'object' ? { styles: d.styles } : {}),
+              updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
+            });
+          });
+          setHomeTabOverrides(list);
+          try {
+            localStorage.setItem('raj_home_tabs_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+          setCatalogSyncInfo((prev) => ({
+            ...prev,
+            status: 'synced',
+          }));
+        } else if (firestoreHomeHasDataRef.current) {
+          setHomeTabOverrides([]);
+          try {
+            localStorage.setItem('raj_home_tabs_v1', JSON.stringify([]));
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'home_tabs');
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // Listen to permanent Cloud Firestore 'site_texts' collection
+  useEffect(() => {
+    const stQuery = query(collection(db, 'site_texts'), limit(200));
+    const unsubscribe = onSnapshot(
+      stQuery,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          firestoreTextsHasDataRef.current = true;
+          const list: SiteTextRule[] = [];
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            if (typeof d.original === 'string' && d.original.trim()) {
+              list.push({
+                id: docSnap.id,
+                original: d.original,
+                replacement: typeof d.replacement === 'string' ? d.replacement : d.original,
+                ...(d.style && typeof d.style === 'object' ? { style: d.style } : {}),
+                updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
+              });
+            }
+          });
+          setSiteTextRules(list);
+          try {
+            localStorage.setItem('raj_site_text_rules_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+        } else if (firestoreTextsHasDataRef.current) {
+          setSiteTextRules([]);
+          try {
+            localStorage.setItem('raj_site_text_rules_v1', JSON.stringify([]));
+          } catch {
+            // ignore
+          }
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'site_texts');
+      }
+    );
+    return () => unsubscribe();
   }, []);
 
   const showToast = (msg: string) => {
@@ -1448,50 +2016,94 @@ export const RajTutorial: React.FC = () => {
     cleanupUnwanted();
   }, [isMainAdmin]);
 
-  // Listen to Firestore 'videos' collection in real-time
+  // Listen to Firestore 'videos' collection in real-time (with legacyDb fallback if active DB only has defaults)
   useEffect(() => {
     const vRef = collection(db, 'videos');
     const q = query(vRef);
+    const applyVideoList = (list: TutorialVideo[]) => {
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setVideos(list);
+      const targetId = currentVideoIdRef.current;
+      if (targetId) {
+        const newIdx = list.findIndex((item) => item.id === targetId);
+        if (newIdx !== -1) {
+          setCurrentIndex(newIdx);
+        }
+      }
+      try {
+        localStorage.setItem('raj_tutorial_videos', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
+    };
+
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
+      async (snapshot) => {
         if (serverCatalogLocksRef.current.videos) return;
-        if (!snapshot.empty) {
-          const list: TutorialVideo[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            if (
-              data.folder === 'তারানাথ তান্ত্রিক' ||
-              docSnap.id === 'jTtdGFSoIZQ' ||
-              docSnap.id === '_cqV2e-F7h8'
-            ) {
-              return;
-            }
-            list.push({
-              id: docSnap.id,
-              name: data.name || 'টিউটোরিয়াল',
-              youtubeId: data.youtubeId || docSnap.id,
-              videoUrl: data.videoUrl || '',
-              platform: data.platform || '',
-              folder: data.folder || 'সাধারণ',
-              description: data.description || '',
-              createdAt: data.createdAt || '',
-            });
-          });
-          list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-          setVideos(list);
-          const targetId = currentVideoIdRef.current;
-          if (targetId) {
-            const newIdx = list.findIndex((item) => item.id === targetId);
-            if (newIdx !== -1) {
-              setCurrentIndex(newIdx);
-            }
+        const list: TutorialVideo[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (
+            data.folder === 'তারানাথ তান্ত্রিক' ||
+            docSnap.id === 'jTtdGFSoIZQ' ||
+            docSnap.id === '_cqV2e-F7h8'
+          ) {
+            return;
           }
+          list.push({
+            id: docSnap.id,
+            name: data.name || 'টিউটোরিয়াল',
+            youtubeId: data.youtubeId || docSnap.id,
+            videoUrl: data.videoUrl || '',
+            platform: data.platform || '',
+            folder: data.folder || 'সাধারণ',
+            description: data.description || '',
+            createdAt: data.createdAt || '',
+          });
+        });
+
+        const onlyDefaultsInNewDb =
+          list.length <= 2 &&
+          list.every((v) => v.id === 'TDK_gm1Flyk' || v.id === 'g0Bl1WA3BXw');
+
+        if ((list.length === 0 || onlyDefaultsInNewDb) && legacyDb) {
           try {
-            localStorage.setItem('raj_tutorial_videos', JSON.stringify(list));
+            const legacySnap = await getDocs(collection(legacyDb, 'videos'));
+            if (legacySnap.size > list.length && !serverCatalogLocksRef.current.videos) {
+              const legacyList: TutorialVideo[] = [];
+              legacySnap.forEach((docSnap) => {
+                const data = docSnap.data();
+                if (
+                  data.folder === 'তারানাথ তান্ত্রিক' ||
+                  docSnap.id === 'jTtdGFSoIZQ' ||
+                  docSnap.id === '_cqV2e-F7h8'
+                ) {
+                  return;
+                }
+                legacyList.push({
+                  id: docSnap.id,
+                  name: data.name || 'টিউটোরিয়াল',
+                  youtubeId: data.youtubeId || docSnap.id,
+                  videoUrl: data.videoUrl || '',
+                  platform: data.platform || '',
+                  folder: data.folder || 'সাধারণ',
+                  description: data.description || '',
+                  createdAt: data.createdAt || '',
+                });
+              });
+              if (legacyList.length > 0) {
+                applyVideoList(legacyList);
+                return;
+              }
+            }
           } catch {
             // ignore
           }
+        }
+
+        if (list.length > 0) {
+          applyVideoList(list);
         }
       },
       (error) => {
@@ -1501,27 +2113,57 @@ export const RajTutorial: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
-  // Listen to Firestore 'folders' collection in real-time
+  // Listen to Firestore 'folders' collection in real-time (with legacyDb fallback)
   useEffect(() => {
     const fRef = collection(db, 'folders');
     const q = query(fRef);
     const unsubscribe = onSnapshot(
       q,
-      (snapshot) => {
+      async (snapshot) => {
         if (serverCatalogLocksRef.current.folders) return;
-        if (!snapshot.empty) {
-          const fList: FolderItem[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            if (data.name && data.name !== 'তারানাথ তান্ত্রিক' && docSnap.id !== 'তারানাথ_তান্ত্রিক') {
-              fList.push({
-                id: docSnap.id,
-                name: data.name,
-                description: data.description || '',
-                hiddenForUsers: Boolean(data.hiddenForUsers),
+        const fList: FolderItem[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data.name && data.name !== 'তারানাথ তান্ত্রিক' && docSnap.id !== 'তারানাথ_তান্ত্রিক') {
+            fList.push({
+              id: docSnap.id,
+              name: data.name,
+              description: data.description || '',
+              hiddenForUsers: Boolean(data.hiddenForUsers),
+            });
+          }
+        });
+        if (fList.length <= 1 && legacyDb) {
+          try {
+            const legacySnap = await getDocs(collection(legacyDb, 'folders'));
+            if (legacySnap.size > fList.length && !serverCatalogLocksRef.current.folders) {
+              const legacyFolders: FolderItem[] = [];
+              legacySnap.forEach((docSnap) => {
+                const data = docSnap.data();
+                if (data.name && data.name !== 'তারানাথ তান্ত্রিক' && docSnap.id !== 'তারানাথ_তান্ত্রিক') {
+                  legacyFolders.push({
+                    id: docSnap.id,
+                    name: data.name,
+                    description: data.description || '',
+                    hiddenForUsers: Boolean(data.hiddenForUsers),
+                  });
+                }
               });
+              if (legacyFolders.length > 0) {
+                setFolders(legacyFolders);
+                try {
+                  localStorage.setItem('raj_tutorial_folders_v2', JSON.stringify(legacyFolders));
+                } catch {
+                  // ignore
+                }
+                return;
+              }
             }
-          });
+          } catch {
+            // ignore
+          }
+        }
+        if (fList.length > 0) {
           setFolders(fList);
           try {
             localStorage.setItem('raj_tutorial_folders_v2', JSON.stringify(fList));
@@ -1537,7 +2179,7 @@ export const RajTutorial: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
-  // Listen to Firestore 'books' collection in real-time
+  // Listen to Firestore 'books' collection in real-time (with legacyDb fallback)
   useEffect(() => {
     const bRef = collection(db, 'books');
     const q = query(bRef);
@@ -1567,6 +2209,41 @@ export const RajTutorial: React.FC = () => {
           setBooks(bList);
           try {
             localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(bList));
+          } catch {
+            // ignore
+          }
+        } else if (legacyDb) {
+          try {
+            const legacySnap = await getDocs(collection(legacyDb, 'books'));
+            if (!legacySnap.empty && !serverCatalogLocksRef.current.books) {
+              const bList: TutorialBook[] = [];
+              legacySnap.forEach((docSnap) => {
+                const data = docSnap.data();
+                const safeFolder = data.folder === 'শাহানী রাজীব' ? 'ম্যাজিক বই' : (data.folder || 'সাধারণ');
+                const candidate: TutorialBook = {
+                  id: docSnap.id,
+                  name: data.name || 'বই',
+                  author: data.author || '',
+                  url: data.url || '',
+                  coverImage: data.coverImage || '',
+                  folder: safeFolder,
+                  description: data.description || '',
+                  createdAt: data.createdAt || '',
+                };
+                if (!isRemovedBook(candidate)) {
+                  bList.push(candidate);
+                }
+              });
+              if (bList.length > 0) {
+                setBooks(bList);
+                try {
+                  localStorage.setItem('raj_tutorial_books_v3', JSON.stringify(bList));
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+            }
           } catch {
             // ignore
           }
@@ -1652,23 +2329,42 @@ export const RajTutorial: React.FC = () => {
     if (!adminAuthConfigured) return;
     let stopMembership: (() => void) | undefined;
     const unsubscribe = onAuthStateChanged(adminAuth, (user) => {
-      if (adminTokenRef.current) return;
       stopMembership?.();
-      setAuthRole('none');
-      setLoggedInEmail('');
-      if (!user?.email || !user.emailVerified) return;
+      if (!user?.email || !user.emailVerified) {
+        setIsCloudAdminConnected(false);
+        setCatalogSyncInfo((prev) => ({ ...prev, cloudConnected: false }));
+        if (!adminTokenRef.current) {
+          setAuthRole('none');
+          setLoggedInEmail('');
+        }
+        return;
+      }
       const email = user.email;
-      if (email === OWNER_EMAIL) {
-        setAuthRole('main_admin');
-        setLoggedInEmail(email);
+      const lowerEmail = email.toLowerCase();
+      if (lowerEmail === FIREBASE_OWNER_EMAIL || lowerEmail === OWNER_EMAIL.toLowerCase()) {
+        setIsCloudAdminConnected(true);
+        setCatalogSyncInfo((prev) => ({ ...prev, cloudConnected: true }));
+        if (!adminTokenRef.current) {
+          setAuthRole('main_admin');
+          setLoggedInEmail(email);
+        }
         return;
       }
       stopMembership = onSnapshot(doc(db, 'admin_access', email), (snapshot) => {
-        setAuthRole(snapshot.exists() ? 'co_admin' : 'none');
-        setLoggedInEmail(snapshot.exists() ? email : '');
+        const exists = snapshot.exists();
+        setIsCloudAdminConnected(exists);
+        setCatalogSyncInfo((prev) => ({ ...prev, cloudConnected: exists }));
+        if (!adminTokenRef.current) {
+          setAuthRole(exists ? 'co_admin' : 'none');
+          setLoggedInEmail(exists ? email : '');
+        }
       }, () => {
-        setAuthRole('none');
-        setLoggedInEmail('');
+        setIsCloudAdminConnected(false);
+        setCatalogSyncInfo((prev) => ({ ...prev, cloudConnected: false }));
+        if (!adminTokenRef.current) {
+          setAuthRole('none');
+          setLoggedInEmail('');
+        }
       });
     });
     return () => {
@@ -1676,6 +2372,113 @@ export const RajTutorial: React.FC = () => {
       unsubscribe();
     };
   }, []);
+
+  // Auto-migrate local/legacy catalog items to active Cloud Firestore on verified Cloud Admin login
+  useEffect(() => {
+    if (!isCloudAdminConnected || !adminAuth.currentUser?.emailVerified) return;
+    const migrateIfNeeded = async () => {
+      try {
+        let migrated = false;
+        if (!firestoreHomeHasDataRef.current && homeTabOverridesRef.current.length > 0) {
+          await writeHomeTabsToFirestore([], homeTabOverridesRef.current);
+          migrated = true;
+        }
+        if (!firestoreTextsHasDataRef.current && siteTextRulesRef.current.length > 0) {
+          await writeSiteTextsToFirestore([], siteTextRulesRef.current);
+          migrated = true;
+        }
+
+        const existingVideos = await getDocs(collection(db, 'videos'));
+        if (existingVideos.size <= 2 && videos.length > 2) {
+          for (const v of videos) {
+            await setDoc(
+              doc(db, 'videos', v.id),
+              {
+                name: v.name.slice(0, 200),
+                youtubeId: (v.youtubeId || v.id).slice(0, 2000),
+                videoUrl: (v.videoUrl || '').slice(0, 2000),
+                platform: (v.platform || '').slice(0, 50),
+                folder: (v.folder || 'সাধারণ').slice(0, 100),
+                description: (v.description || '').slice(0, 2000),
+                createdAt: (v.createdAt || '').slice(0, 100),
+              },
+              { merge: true }
+            );
+          }
+          migrated = true;
+        }
+
+        const existingFolders = await getDocs(collection(db, 'folders'));
+        if (existingFolders.size <= 1 && folders.length > 1) {
+          for (const f of folders) {
+            await setDoc(
+              doc(db, 'folders', f.id),
+              {
+                name: f.name.slice(0, 100),
+                description: (f.description || '').slice(0, 2000),
+                hiddenForUsers: Boolean(f.hiddenForUsers),
+              },
+              { merge: true }
+            );
+          }
+          migrated = true;
+        }
+
+        const existingBooks = await getDocs(collection(db, 'books'));
+        if (existingBooks.empty && books.length > 0) {
+          for (const b of books) {
+            await setDoc(
+              doc(db, 'books', b.id),
+              {
+                name: b.name.slice(0, 250),
+                author: (b.author || '').slice(0, 200),
+                url: b.url.slice(0, 2000),
+                coverImage: (b.coverImage || '').slice(0, 2000),
+                folder: (b.folder || 'সাধারণ').slice(0, 100),
+                description: (b.description || '').slice(0, 2000),
+                createdAt: (b.createdAt || '').slice(0, 100),
+              },
+              { merge: true }
+            );
+          }
+          migrated = true;
+        }
+
+        const existingContacts = await getDocs(collection(db, 'contacts'));
+        if (existingContacts.size <= 2 && contacts.length > 2) {
+          for (const c of contacts) {
+            await setDoc(
+              doc(db, 'contacts', c.id),
+              {
+                name: (c.name || 'ম্যাজিসিয়ান').slice(0, 200),
+                photo: (c.photo || '').slice(0, 1000),
+                phone: (c.phone || '').slice(0, 100),
+                email: (c.email || '').slice(0, 200),
+                facebook: (c.facebook || '').slice(0, 1000),
+                youtube: (c.youtube || '').slice(0, 1000),
+                website: (c.website || '').slice(0, 1000),
+                otherInfo: (c.otherInfo || '').slice(0, 3000),
+                createdAt: (c.createdAt || '').slice(0, 100),
+              },
+              { merge: true }
+            );
+          }
+          migrated = true;
+        }
+
+        if (migrated) {
+          const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setCatalogSyncInfo({ status: 'synced', cloudConnected: true, lastSyncedAt: timeLabel });
+        }
+      } catch {
+        // ignore; user can retry via manual sync
+      }
+    };
+    void migrateIfNeeded();
+  }, [isCloudAdminConnected]);
 
   useEffect(() => {
     if (!isMainAdmin) {
@@ -1926,8 +2729,9 @@ export const RajTutorial: React.FC = () => {
       if (adminAuthConfigured) {
         try {
           const { user } = await signInWithEmailAndPassword(adminAuth, normalizedEmail, loginPassword);
+          const lower = (user.email || '').toLowerCase();
           if (user.email && user.emailVerified &&
-              (user.email === OWNER_EMAIL || (await getDocFromServer(doc(db, 'admin_access', user.email))).exists())) {
+              (lower === FIREBASE_OWNER_EMAIL || lower === OWNER_EMAIL.toLowerCase() || (await getDocFromServer(doc(db, 'admin_access', user.email))).exists())) {
             setIsLoginModalOpen(false);
             setLoginPassword('');
             showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
@@ -3156,7 +3960,7 @@ export const RajTutorial: React.FC = () => {
             aria-label={`ভিডিও (${visibleVideos.length})`}
           >
             <img
-              src="/assets/aistudio/veeeeeeeeeeeee_67242494.png"
+              src="/assets/aistudio/33333333333333333333333333_1eec2629.png"
               alt="ভিডিও"
               className="tab-icon-img"
             />
@@ -3182,7 +3986,7 @@ export const RajTutorial: React.FC = () => {
             aria-label="ম্যাজিক গিমিক"
           >
             <img
-              src="/assets/aistudio/000000000000000000_85074fd3.png"
+              src="/assets/aistudio/111111111111111111_65ba576e.png"
               alt="গিমিক"
               className="tab-icon-img"
             />
@@ -3234,7 +4038,7 @@ export const RajTutorial: React.FC = () => {
             aria-label="মানি রিসিট"
           >
             <img
-              src="./assets/aistudio/Money_Logo_2ba717ea.png"
+              src="/assets/aistudio/22222222222222222_5f0d6cdf.png"
               alt="মানি রিসিট"
               className="tab-icon-img"
             />
@@ -3263,10 +4067,14 @@ export const RajTutorial: React.FC = () => {
               counts={{ videos: visibleVideos.length, books: books.length }}
               isAdmin={effectiveAdminPrivilege}
               savedOverrides={homeTabOverrides}
-              onSaveOverrides={async (nextOverrides) => {
-                setHomeTabOverrides(nextOverrides);
-                await syncCatalogCollection('home_tabs', nextOverrides, 'raj_home_tabs_v1');
+              onSaveOverrides={persistHomeTabOverrides}
+              onForceSyncServer={async () => {
+                await persistHomeTabOverrides(homeTabOverridesRef.current);
+                if (siteTextRulesRef.current.length > 0) {
+                  await persistSiteTextRules(siteTextRulesRef.current);
+                }
               }}
+              onConnectCloudSync={handleConnectCloudAdmin}
               syncInfo={catalogSyncInfo}
               showToast={showToast}
             />
@@ -4363,13 +5171,30 @@ export const RajTutorial: React.FC = () => {
 
             <form onSubmit={handleLoginSubmit}>
               <div className="modal-body">
+                {adminAuthConfigured && (
+                  <div className="mb-3 pb-3 border-b border-white/10 space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={isSubmittingAuth}
+                      onClick={() => void handleConnectCloudAdmin()}
+                      className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:brightness-110 text-[#041815] font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer transition-all"
+                    >
+                      <i className="fa-brands fa-google text-sm"></i>
+                      <span>গুগল দিয়ে অ্যাডমিন লগইন (স্থায়ী ক্লাউড সেভ)</span>
+                    </button>
+                    <p className="text-[10px] text-emerald-300/90 text-center leading-snug">
+                      সব ডিভাইসে হোম ও সাইট টেক্সট স্থায়ীভাবে সংরক্ষণের জন্য গুগল অ্যাকাউন্ট ({FIREBASE_OWNER_EMAIL}) ব্যবহার করুন।
+                    </p>
+                  </div>
+                )}
+
                 {adminStatus.needsSetup ? (
                   <div className="bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs px-3 py-2.5 rounded-xl mb-3 leading-relaxed">
                     প্রথমবার ব্যবহারের জন্য মূল এডমিন (<strong>{adminStatus.adminEmail}</strong>)-এর পাসওয়ার্ড সেট করুন। একবার সেট করার পর এই পাসওয়ার্ড দিয়েই লগইন করতে পারবেন।
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
-                    ভিডিও ও বই পরিচালনা করতে আপনার নির্দিষ্ট ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
+                    অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
                   </p>
                 )}
 
@@ -6331,10 +7156,8 @@ export const RajTutorial: React.FC = () => {
         onSetEditMode={setIsSiteTextEditMode}
         isModalOpen={isSiteTextModalOpen}
         onCloseModal={() => setIsSiteTextModalOpen(false)}
-        onSaveRules={async (nextRules) => {
-          setSiteTextRules(nextRules);
-          await syncCatalogCollection('site_texts', nextRules, 'raj_site_text_rules_v1');
-        }}
+        onSaveRules={persistSiteTextRules}
+        onConnectCloudSync={handleConnectCloudAdmin}
         syncInfo={catalogSyncInfo}
         showToast={showToast}
       />
