@@ -334,11 +334,23 @@ export function extractYoutubeId(input?: string): string {
   const shortMatch = trimmed.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
   if (shortMatch && shortMatch[1]) return shortMatch[1];
 
-  // youtube.com/watch?v=ID or /shorts/ID or /embed/ID
-  const match = trimmed.match(/(?:v=|\/embed\/|\/shorts\/|\/v\/)([a-zA-Z0-9_-]{11})/);
+  // youtube.com/watch?v=ID or /shorts/ID or /embed/ID or /live/ID
+  const match = trimmed.match(/(?:v=|\/embed\/|\/shorts\/|\/live\/|\/v\/)([a-zA-Z0-9_-]{11})/);
   if (match && match[1]) return match[1];
 
   return trimmed;
+}
+
+/**
+ * Returns a reliable 16:9 YouTube thumbnail URL when input yields a valid 11-char video ID.
+ */
+export function getYoutubeThumbnailUrl(
+  input?: string,
+  quality: 'mqdefault' | 'hqdefault' | 'sddefault' | 'maxresdefault' = 'mqdefault'
+): string {
+  const id = extractYoutubeId(input);
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return '';
+  return `https://i.ytimg.com/vi/${id}/${quality}.jpg`;
 }
 
 /**

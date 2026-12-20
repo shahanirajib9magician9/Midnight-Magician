@@ -3,6 +3,10 @@ import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchProxiedImage, ImageProxyError } from './server/imageProxy.ts';
+import {
+  fetchFacebookThumbnail,
+  FacebookThumbnailError,
+} from './server/facebookThumbnail.ts';
 import type { CatalogCollectionName, CatalogItemRecord } from './server/adminAuthStore.ts';
 import {
   checkAuthRateLimit,
@@ -97,6 +101,30 @@ async function startServer() {
         return;
       }
       res.status(502).json({ error: 'ইমেজ প্রক্সি ত্রুটি হয়েছে' });
+    }
+  });
+
+  app.get('/api/facebook-thumbnail', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!rawUrl.trim()) {
+      res.status(400).json({ error: 'url query parameter is required' });
+      return;
+    }
+
+    try {
+      const { buffer, contentType } = await fetchFacebookThumbnail(rawUrl);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Cache-Control', 'public, max-age=14400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      res.status(200).send(buffer);
+    } catch (err) {
+      if (err instanceof FacebookThumbnailError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Facebook থাম্বনেইল লোড করা যায়নি' });
     }
   });
 

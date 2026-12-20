@@ -43,6 +43,8 @@ import {
   detectVideoPlatform,
   getVideoEmbedData,
   extractUrlFromInput,
+  extractYoutubeId as extractYoutubeIdFromUrl,
+  getYoutubeThumbnailUrl,
 } from '../utils/urlHelper';
 import { SafeImage } from './SafeImage';
 import './RSPlayer.css';
@@ -340,6 +342,106 @@ const getInitialStandaloneApp = (): StandaloneApp => {
     // ignore
   }
   return null;
+};
+
+const YoutubePlaylistThumb: React.FC<{
+  videoInput: string;
+  alt: string;
+  isActive: boolean;
+}> = ({ videoInput, alt, isActive }) => {
+  const [stage, setStage] = useState<'mq' | 'hq' | 'error'>('mq');
+  const mqUrl = getYoutubeThumbnailUrl(videoInput, 'mqdefault');
+  const hqUrl = getYoutubeThumbnailUrl(videoInput, 'hqdefault');
+
+  useEffect(() => {
+    setStage('mq');
+  }, [mqUrl]);
+
+  if (!mqUrl || stage === 'error') {
+    return (
+      <i
+        className="fa-brands fa-youtube"
+        style={{
+          fontSize: '13px',
+          color: isActive ? '#12121e' : '#ff4b4b',
+        }}
+      ></i>
+    );
+  }
+
+  return (
+    <div
+      className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+        isActive ? 'border-white/80 shadow-sm' : 'border-white/15'
+      }`}
+    >
+      <img
+        src={stage === 'mq' ? mqUrl : hqUrl}
+        alt={alt}
+        className="w-full h-full object-cover block"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        onError={() => setStage((prev) => (prev === 'mq' ? 'hq' : 'error'))}
+      />
+    </div>
+  );
+};
+
+const FacebookPlaylistThumb: React.FC<{
+  videoInput: string;
+  alt: string;
+  isActive: boolean;
+}> = ({ videoInput, alt, isActive }) => {
+  const [hasError, setHasError] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const cleanUrl = (videoInput || '').trim();
+  const isValidFbUrl = /^https?:\/\//i.test(cleanUrl) && /facebook\.com|fb\.watch|fb\.com/i.test(cleanUrl);
+  const thumbSrc = isValidFbUrl
+    ? `/api/facebook-thumbnail?url=${encodeURIComponent(cleanUrl)}`
+    : '';
+
+  useEffect(() => {
+    setHasError(false);
+    setIsLoaded(false);
+  }, [thumbSrc]);
+
+  if (!thumbSrc || hasError) {
+    return (
+      <i
+        className="fa-brands fa-facebook"
+        style={{
+          fontSize: '13px',
+          color: isActive ? '#12121e' : '#1877f2',
+        }}
+      ></i>
+    );
+  }
+
+  return (
+    <div
+      className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+        isActive ? 'border-white/80 shadow-sm' : 'border-blue-500/35'
+      }`}
+    >
+      {!isLoaded && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#18182b]">
+          <i className="fa-brands fa-facebook text-[11px] text-blue-400/70"></i>
+        </div>
+      )}
+      <img
+        src={thumbSrc}
+        alt={alt}
+        className={`w-full h-full object-cover block transition-opacity duration-200 ${
+          isLoaded ? 'opacity-100' : 'opacity-0'
+        }`}
+        loading="lazy"
+        draggable={false}
+        onLoad={() => setIsLoaded(true)}
+        onError={() => setHasError(true)}
+      />
+    </div>
+  );
 };
 
 export const RajTutorial: React.FC = () => {
@@ -2604,12 +2706,7 @@ export const RajTutorial: React.FC = () => {
   }, [books, bookFolders]);
 
   function extractYoutubeId(urlOrId: string) {
-    const trimmed = urlOrId.trim();
-    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-    const match = trimmed.match(
-      /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/
-    );
-    return match ? match[1] : trimmed;
+    return extractYoutubeIdFromUrl(urlOrId);
   }
 
   const isGoogleDriveTrack = (track: TutorialVideo | null | undefined): boolean => {
@@ -4248,7 +4345,7 @@ export const RajTutorial: React.FC = () => {
             </div>
 
             {/* Video List */}
-            <div className="playlist-container" id="playlist" style={{ maxHeight: '230px' }}>
+            <div className="playlist-container" id="playlist" style={{ maxHeight: '460px' }}>
               {Object.keys(groupedTracks).length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '15px', color: '#888', fontSize: '12px' }}>
                   কোনো ভিডিও পাওয়া যায়নি
@@ -4331,7 +4428,9 @@ export const RajTutorial: React.FC = () => {
                             <div className="track-left">
                               {isDriveTrack && driveThumb ? (
                                 <div
-                                  className="w-10 h-7 rounded overflow-hidden flex-shrink-0 border border-amber-500/40 bg-[#10101c] relative select-none"
+                                  className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+                                    isActive ? 'border-white/80 shadow-sm' : 'border-amber-500/40'
+                                  }`}
                                   onContextMenu={(e) => e.preventDefault()}
                                 >
                                   <SafeImage
@@ -4344,8 +4443,26 @@ export const RajTutorial: React.FC = () => {
                                 </div>
                               ) : (
                                 (() => {
-                                  const videoInput = track.videoUrl || track.youtubeId;
+                                  const videoInput = track.videoUrl || track.youtubeId || '';
                                   const p = track.platform || detectVideoPlatform(videoInput);
+                                  if (p === 'youtube') {
+                                    return (
+                                      <YoutubePlaylistThumb
+                                        videoInput={videoInput || track.youtubeId || ''}
+                                        alt={track.name}
+                                        isActive={isActive}
+                                      />
+                                    );
+                                  }
+                                  if (p === 'facebook') {
+                                    return (
+                                      <FacebookPlaylistThumb
+                                        videoInput={videoInput}
+                                        alt={track.name}
+                                        isActive={isActive}
+                                      />
+                                    );
+                                  }
                                   let iconClass = 'fa-brands fa-youtube';
                                   let iconColor = '#ff4b4b';
                                   if (p === 'facebook') {
