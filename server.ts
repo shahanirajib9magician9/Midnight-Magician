@@ -169,7 +169,10 @@ async function startServer() {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const result = await verifyAdminCredentials(email, password);
     if (!result.ok) {
-      res.status(401).json({ error: result.error });
+      res.status(401).json({
+        error: result.error,
+        ...(result.needsSetup ? { needsSetup: true } : {}),
+      });
       return;
     }
     res.json({

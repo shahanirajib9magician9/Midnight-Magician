@@ -60,6 +60,36 @@ import { BudgetProposalView } from './BudgetProposalView';
 import { SiteTextManager, SiteTextRule } from './SiteTextManager';
 import { CatalogSyncInfo } from './RichTextEditorField';
 import { sanitizeTextStyleConfig } from '../utils/richTextFormatting';
+import {
+  DeviceVideoMeta,
+  DeviceVideoRecord,
+  captureVideoThumbnail,
+  deleteDeviceVideo,
+  extractFolderNameFromFile,
+  formatFileSize,
+  isSupportedVideoFile,
+  listDeviceVideos,
+  saveDeviceVideo,
+  saveDeviceVideosBatch,
+  stripFileExtension,
+  updateDeviceVideoMeta,
+} from '../utils/deviceVideoStore';
+import {
+  DevicePdfMeta,
+  DevicePdfRecord,
+  deleteDevicePdf,
+  isSupportedPdfFile,
+  listDevicePdfs,
+  parsePdfTitleAndAuthor,
+  saveDevicePdf,
+  saveDevicePdfsBatch,
+  updateDevicePdfCover,
+  updateDevicePdfMeta,
+} from '../utils/devicePdfStore';
+import { renderPdfCoverDataUrl } from '../utils/pdfRenderer';
+import { DevicePdfCanvasViewer } from './DevicePdfCanvasViewer';
+import { DeviceBatchImportModal } from './DeviceBatchImportModal';
+import { DeviceImportKind, StagedDeviceItem } from '../utils/deviceArchiveHelper';
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -70,6 +100,10 @@ export interface TutorialVideo {
   folder: string;
   description?: string;
   createdAt?: string;
+  isDeviceVideo?: boolean;
+  deviceMimeType?: string;
+  deviceSize?: number;
+  thumbnailDataUrl?: string;
 }
 
 export interface FolderItem {
@@ -89,6 +123,9 @@ export interface TutorialBook {
   folder: string;
   description?: string;
   createdAt?: string;
+  isDevicePdf?: boolean;
+  deviceMimeType?: string;
+  deviceSize?: number;
 }
 
 export interface CoAdminItem {
@@ -362,7 +399,7 @@ const YoutubePlaylistThumb: React.FC<{
       <i
         className="fa-brands fa-youtube"
         style={{
-          fontSize: '13px',
+          fontSize: '22px',
           color: isActive ? '#12121e' : '#ff4b4b',
         }}
       ></i>
@@ -371,7 +408,7 @@ const YoutubePlaylistThumb: React.FC<{
 
   return (
     <div
-      className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+      className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
         isActive ? 'border-white/80 shadow-sm' : 'border-white/15'
       }`}
     >
@@ -411,7 +448,7 @@ const FacebookPlaylistThumb: React.FC<{
       <i
         className="fa-brands fa-facebook"
         style={{
-          fontSize: '13px',
+          fontSize: '22px',
           color: isActive ? '#12121e' : '#1877f2',
         }}
       ></i>
@@ -420,7 +457,7 @@ const FacebookPlaylistThumb: React.FC<{
 
   return (
     <div
-      className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+      className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
         isActive ? 'border-white/80 shadow-sm' : 'border-blue-500/35'
       }`}
     >
@@ -620,16 +657,32 @@ export const RajTutorial: React.FC = () => {
   const [editFolderDesc, setEditFolderDesc] = useState('');
 
   const [isAddTrackModalOpen, setIsAddTrackModalOpen] = useState(false);
-  const [addMode, setAddMode] = useState<'single' | 'bulk'>('single');
+  const [addMode, setAddMode] = useState<'single' | 'bulk' | 'device'>('single');
   const [modalSelectedFolder, setModalSelectedFolder] = useState('');
   const [singleTrackName, setSingleTrackName] = useState('');
   const [singleTrackUrl, setSingleTrackUrl] = useState('');
   const [singleTrackDesc, setSingleTrackDesc] = useState('');
   const [bulkTrackText, setBulkTrackText] = useState('');
+  const [deviceVideoFile, setDeviceVideoFile] = useState<File | null>(null);
+  const [isSavingDeviceVideo, setIsSavingDeviceVideo] = useState(false);
+  const [deviceFolderImportProgress, setDeviceFolderImportProgress] = useState<{
+    current: number;
+    total: number;
+    folderName: string;
+  } | null>(null);
+  const [batchImportModalKind, setBatchImportModalKind] = useState<DeviceImportKind | null>(null);
+  const deviceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const deviceFolderInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Device-local videos (stored strictly in IndexedDB on this device, visible only to logged-in admin)
+  const [deviceVideos, setDeviceVideos] = useState<DeviceVideoMeta[]>([]);
+  const [activeDeviceVideoId, setActiveDeviceVideoId] = useState<string | null>(null);
+  const deviceObjectUrlsRef = useRef<Map<string, string>>(new Map());
 
   // Edit Video Modal
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editTrackId, setEditTrackId] = useState<string | null>(null);
+  const [editTrackIsDevice, setEditTrackIsDevice] = useState(false);
   const [editTrackName, setEditTrackName] = useState('');
   const [editTrackUrl, setEditTrackUrl] = useState('');
   const [editTrackFolder, setEditTrackFolder] = useState('');
@@ -701,15 +754,32 @@ export const RajTutorial: React.FC = () => {
 
   // Book Modals
   const [isAddBookModalOpen, setIsAddBookModalOpen] = useState(false);
+  const [bookAddMode, setBookAddMode] = useState<'cloud' | 'device'>('cloud');
   const [newBookName, setNewBookName] = useState('');
   const [newBookAuthor, setNewBookAuthor] = useState('');
   const [newBookUrl, setNewBookUrl] = useState('');
   const [newBookCoverImage, setNewBookCoverImage] = useState('');
   const [newBookFolder, setNewBookFolder] = useState('');
   const [newBookDesc, setNewBookDesc] = useState('');
+  const [devicePdfFile, setDevicePdfFile] = useState<File | null>(null);
+  const [isSavingDevicePdf, setIsSavingDevicePdf] = useState(false);
+  const [devicePdfFolderProgress, setDevicePdfFolderProgress] = useState<{
+    current: number;
+    total: number;
+    folderName: string;
+  } | null>(null);
+  const devicePdfFileInputRef = useRef<HTMLInputElement | null>(null);
+  const devicePdfFolderInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Device-local PDFs (stored strictly in IndexedDB on this device, visible only to logged-in admin)
+  const [devicePdfs, setDevicePdfs] = useState<DevicePdfMeta[]>([]);
+  const [activeDevicePdfId, setActiveDevicePdfId] = useState<string | null>(null);
+  const devicePdfObjectUrlsRef = useRef<Map<string, string>>(new Map());
+  const devicePdfBlobsRef = useRef<Map<string, Blob>>(new Map());
 
   const [isEditBookModalOpen, setIsEditBookModalOpen] = useState(false);
   const [editBookId, setEditBookId] = useState<string | null>(null);
+  const [editBookIsDevice, setEditBookIsDevice] = useState(false);
   const [editBookName, setEditBookName] = useState('');
   const [editBookAuthor, setEditBookAuthor] = useState('');
   const [editBookUrl, setEditBookUrl] = useState('');
@@ -1774,7 +1844,8 @@ export const RajTutorial: React.FC = () => {
   const refreshAdminStatus = async () => {
     try {
       const res = await fetch('/api/admin/status', { cache: 'no-store' });
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         setAdminStatus({
           adminEmail: data.adminEmail || OWNER_EMAIL,
@@ -1789,6 +1860,12 @@ export const RajTutorial: React.FC = () => {
       // ignore
     }
   };
+
+  useEffect(() => {
+    if (isLoginModalOpen) {
+      void refreshAdminStatus();
+    }
+  }, [isLoginModalOpen]);
 
   useEffect(() => {
     void refreshAdminStatus();
@@ -2672,17 +2749,108 @@ export const RajTutorial: React.FC = () => {
     return s;
   }, [folders]);
 
+  // Load device-local videos ONLY when admin is logged in on this device; clear & revoke immediately otherwise
+  useEffect(() => {
+    let cancelled = false;
+
+    const revokeAllDeviceUrls = () => {
+      deviceObjectUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      });
+      deviceObjectUrlsRef.current.clear();
+    };
+
+    if (!effectiveAdminPrivilege) {
+      revokeAllDeviceUrls();
+      setDeviceVideos([]);
+      setActiveDeviceVideoId(null);
+      return;
+    }
+
+    (async () => {
+      try {
+        const records = await listDeviceVideos();
+        if (cancelled) return;
+        revokeAllDeviceUrls();
+        const metas: DeviceVideoMeta[] = records.map((rec) => {
+          const blobUrl = URL.createObjectURL(rec.blob);
+          deviceObjectUrlsRef.current.set(rec.id, blobUrl);
+          return {
+            id: rec.id,
+            name: rec.name,
+            folder: rec.folder || 'সাধারণ',
+            description: rec.description || '',
+            mimeType: rec.mimeType || rec.blob.type || 'video/mp4',
+            size: rec.size || rec.blob.size || 0,
+            thumbnailDataUrl: rec.thumbnailDataUrl || '',
+            createdAt: rec.createdAt || Date.now(),
+            blobUrl,
+          };
+        });
+        setDeviceVideos(metas);
+      } catch {
+        if (!cancelled) {
+          setDeviceVideos([]);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveAdminPrivilege]);
+
+  useEffect(() => {
+    return () => {
+      deviceObjectUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      });
+      deviceObjectUrlsRef.current.clear();
+    };
+  }, []);
+
+  const deviceVideoTracks = useMemo<TutorialVideo[]>(() => {
+    if (!effectiveAdminPrivilege) return [];
+    return deviceVideos.map((dv) => ({
+      id: dv.id,
+      name: dv.name,
+      youtubeId: dv.id,
+      videoUrl: dv.blobUrl,
+      platform: 'device',
+      folder: dv.folder || 'সাধারণ',
+      description: dv.description || '',
+      createdAt: new Date(dv.createdAt).toISOString(),
+      isDeviceVideo: true,
+      deviceMimeType: dv.mimeType,
+      deviceSize: dv.size,
+      thumbnailDataUrl: dv.thumbnailDataUrl,
+    }));
+  }, [effectiveAdminPrivilege, deviceVideos]);
+
   // Folder names lists
   const allVideoFolders = useMemo(() => {
     const set = new Set<string>();
     videos.forEach((t) => {
       if (t.folder) set.add(t.folder);
     });
+    if (effectiveAdminPrivilege) {
+      deviceVideoTracks.forEach((t) => {
+        if (t.folder) set.add(t.folder);
+      });
+    }
     folders.forEach((f) => {
       if (f.name) set.add(f.name);
     });
     return Array.from(set);
-  }, [videos, folders]);
+  }, [videos, folders, effectiveAdminPrivilege, deviceVideoTracks]);
 
   const visibleVideoFolders = useMemo(() => {
     if (effectiveAdminPrivilege) return allVideoFolders;
@@ -2690,20 +2858,131 @@ export const RajTutorial: React.FC = () => {
   }, [allVideoFolders, effectiveAdminPrivilege, hiddenFolderNamesSet]);
 
   const visibleVideos = useMemo(() => {
-    if (effectiveAdminPrivilege) return videos;
+    if (effectiveAdminPrivilege) return [...deviceVideoTracks, ...videos];
     return videos.filter((v) => !hiddenFolderNamesSet.has(v.folder || 'সাধারণ'));
-  }, [videos, effectiveAdminPrivilege, hiddenFolderNamesSet]);
+  }, [videos, effectiveAdminPrivilege, hiddenFolderNamesSet, deviceVideoTracks]);
+
+  // Load device-local PDFs ONLY when admin is logged in on this device; clear & revoke immediately otherwise
+  useEffect(() => {
+    let cancelled = false;
+
+    const revokeAllDevicePdfUrls = () => {
+      devicePdfObjectUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      });
+      devicePdfObjectUrlsRef.current.clear();
+      devicePdfBlobsRef.current.clear();
+    };
+
+    if (!effectiveAdminPrivilege) {
+      revokeAllDevicePdfUrls();
+      setDevicePdfs([]);
+      setActiveDevicePdfId(null);
+      return;
+    }
+
+    (async () => {
+      try {
+        const records = await listDevicePdfs();
+        if (cancelled) return;
+        revokeAllDevicePdfUrls();
+        const metas: DevicePdfMeta[] = records.map((rec) => {
+          const blobUrl = URL.createObjectURL(rec.blob);
+          devicePdfObjectUrlsRef.current.set(rec.id, blobUrl);
+          devicePdfBlobsRef.current.set(rec.id, rec.blob);
+          return {
+            id: rec.id,
+            name: rec.name,
+            author: rec.author || '',
+            folder: rec.folder || 'ম্যাজিক বই',
+            description: rec.description || '',
+            mimeType: rec.mimeType || 'application/pdf',
+            size: rec.size || rec.blob.size || 0,
+            coverDataUrl: rec.coverDataUrl || '',
+            createdAt: rec.createdAt || Date.now(),
+            blobUrl,
+          };
+        });
+        setDevicePdfs(metas);
+
+        // Lazily backfill real page-1 cover thumbnails for any existing stored device PDFs missing a cover
+        const missingCovers = records.filter((rec) => !rec.coverDataUrl);
+        for (const rec of missingCovers) {
+          if (cancelled) break;
+          const coverDataUrl = await renderPdfCoverDataUrl(rec.blob);
+          if (cancelled || !coverDataUrl) continue;
+          await updateDevicePdfCover(rec.id, coverDataUrl).catch(() => {});
+          setDevicePdfs((prev) =>
+            prev.map((dp) => (dp.id === rec.id ? { ...dp, coverDataUrl } : dp))
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setDevicePdfs([]);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveAdminPrivilege]);
+
+  useEffect(() => {
+    return () => {
+      devicePdfObjectUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      });
+      devicePdfObjectUrlsRef.current.clear();
+      devicePdfBlobsRef.current.clear();
+    };
+  }, []);
+
+  const devicePdfBooks = useMemo<TutorialBook[]>(() => {
+    if (!effectiveAdminPrivilege) return [];
+    return devicePdfs.map((dp) => ({
+      id: dp.id,
+      name: dp.name,
+      author: dp.author || '',
+      url: dp.blobUrl,
+      coverImage: dp.coverDataUrl || '',
+      folder: dp.folder || 'ম্যাজিক বই',
+      description: dp.description || '',
+      createdAt: new Date(dp.createdAt).toLocaleDateString('bn-BD'),
+      isDevicePdf: true,
+      deviceMimeType: dp.mimeType,
+      deviceSize: dp.size,
+    }));
+  }, [effectiveAdminPrivilege, devicePdfs]);
 
   const allBookFolders = useMemo(() => {
     const set = new Set<string>();
     books.forEach((b) => {
       if (b.folder && b.folder !== 'শাহানী রাজীব') set.add(b.folder);
     });
+    if (effectiveAdminPrivilege) {
+      devicePdfBooks.forEach((b) => {
+        if (b.folder && b.folder !== 'শাহানী রাজীব') set.add(b.folder);
+      });
+    }
     bookFolders.forEach((bf) => {
       if (bf.name && bf.name !== 'শাহানী রাজীব') set.add(bf.name);
     });
     return Array.from(set);
-  }, [books, bookFolders]);
+  }, [books, bookFolders, effectiveAdminPrivilege, devicePdfBooks]);
+
+  const visibleBooks = useMemo(() => {
+    if (effectiveAdminPrivilege) return [...devicePdfBooks, ...books];
+    return books;
+  }, [books, effectiveAdminPrivilege, devicePdfBooks]);
 
   function extractYoutubeId(urlOrId: string) {
     return extractYoutubeIdFromUrl(urlOrId);
@@ -2726,23 +3005,47 @@ export const RajTutorial: React.FC = () => {
   };
 
   const currentTrack = useMemo(() => {
+    if (effectiveAdminPrivilege && activeDeviceVideoId) {
+      const foundDevice = deviceVideoTracks.find((dv) => dv.id === activeDeviceVideoId);
+      if (foundDevice) return foundDevice;
+    }
     const candidate = videos[currentIndex] || null;
     if (!effectiveAdminPrivilege && candidate && hiddenFolderNamesSet.has(candidate.folder || 'সাধারণ')) {
       return visibleVideos[0] || null;
     }
     return candidate;
-  }, [videos, currentIndex, effectiveAdminPrivilege, hiddenFolderNamesSet, visibleVideos]);
+  }, [videos, currentIndex, effectiveAdminPrivilege, hiddenFolderNamesSet, visibleVideos, activeDeviceVideoId, deviceVideoTracks]);
 
   useEffect(() => {
-    if (!effectiveAdminPrivilege && currentFilter !== 'all' && hiddenFolderNamesSet.has(currentFilter)) {
+    if (
+      !effectiveAdminPrivilege &&
+      currentFilter !== 'all' &&
+      (hiddenFolderNamesSet.has(currentFilter) || !visibleVideoFolders.includes(currentFilter))
+    ) {
       setCurrentFilter('all');
     }
-  }, [effectiveAdminPrivilege, currentFilter, hiddenFolderNamesSet]);
+  }, [effectiveAdminPrivilege, currentFilter, hiddenFolderNamesSet, visibleVideoFolders]);
+
+  useEffect(() => {
+    if (
+      !effectiveAdminPrivilege &&
+      currentBookFilter !== 'all' &&
+      !allBookFolders.includes(currentBookFilter)
+    ) {
+      setCurrentBookFilter('all');
+    }
+  }, [effectiveAdminPrivilege, currentBookFilter, allBookFolders]);
 
   useEffect(() => {
     currentVideoIdRef.current = currentTrack?.id || null;
   }, [currentTrack?.id]);
-  const currentBook = books[currentBookIndex] || null;
+  const currentBook = useMemo(() => {
+    if (effectiveAdminPrivilege && activeDevicePdfId) {
+      const foundDevice = devicePdfBooks.find((dp) => dp.id === activeDevicePdfId);
+      if (foundDevice) return foundDevice;
+    }
+    return books[currentBookIndex] || null;
+  }, [books, currentBookIndex, effectiveAdminPrivilege, activeDevicePdfId, devicePdfBooks]);
 
   const loadAndPlayTrack = (index: number, autoPlay: boolean = true) => {
     if (videos.length === 0) return;
@@ -2750,12 +3053,152 @@ export const RajTutorial: React.FC = () => {
     if (!effectiveAdminPrivilege && target && hiddenFolderNamesSet.has(target.folder || 'সাধারণ')) {
       return;
     }
+    setActiveDeviceVideoId(null);
     setCurrentIndex(index);
     if (isGoogleDriveTrack(target) && !effectiveAdminPrivilege) {
       setIsPlaying(false);
       return;
     }
     setIsPlaying(autoPlay);
+  };
+
+  const loadAndPlayDeviceTrack = (deviceId: string, autoPlay: boolean = true) => {
+    if (!effectiveAdminPrivilege) return;
+    const exists = deviceVideoTracks.some((dv) => dv.id === deviceId);
+    if (!exists) return;
+    setActiveDeviceVideoId(deviceId);
+    setIsPlaying(autoPlay);
+  };
+
+  const commitStagedDeviceVideos = async (stagedItems: StagedDeviceItem[]) => {
+    if (!effectiveAdminPrivilege || stagedItems.length === 0) return;
+
+    const existingKeys = new Set(
+      deviceVideos.map(
+        (dv) => `${dv.folder.trim().toLowerCase()}||${dv.name.trim().toLowerCase()}||${dv.size}`
+      )
+    );
+
+    const toImport: Array<{ file: File; folder: string; name: string }> = [];
+    let skippedCount = 0;
+
+    for (const item of stagedItems) {
+      const dedupeKey = `${item.folder.trim().toLowerCase()}||${item.name.trim().toLowerCase()}||${item.file.size}`;
+      if (existingKeys.has(dedupeKey)) {
+        skippedCount += 1;
+        continue;
+      }
+      existingKeys.add(dedupeKey);
+      toImport.push({ file: item.file, folder: item.folder, name: item.name });
+    }
+
+    if (toImport.length === 0) {
+      showToast('নির্বাচিত সব ভিডিও ইতিমধ্যেই এই ডিভাইসে যোগ করা আছে।');
+      setBatchImportModalKind(null);
+      return;
+    }
+
+    setIsSavingDeviceVideo(true);
+    setDeviceFolderImportProgress({
+      current: 0,
+      total: toImport.length,
+      folderName: toImport[0].folder,
+    });
+
+    try {
+      const baseTime = Date.now();
+      const records: DeviceVideoRecord[] = [];
+      for (let i = 0; i < toImport.length; i++) {
+        const entry = toImport[i];
+        setDeviceFolderImportProgress({
+          current: i + 1,
+          total: toImport.length,
+          folderName: entry.folder,
+        });
+        const thumbnailDataUrl = await captureVideoThumbnail(entry.file);
+        const id = `dev_${baseTime.toString(36)}_${i}_${Math.random().toString(36).substring(2, 7)}`;
+        records.push({
+          id,
+          name: entry.name,
+          folder: entry.folder,
+          description: '',
+          mimeType: entry.file.type || 'video/mp4',
+          size: entry.file.size,
+          thumbnailDataUrl,
+          createdAt: baseTime + (toImport.length - i),
+          blob: entry.file,
+        });
+      }
+
+      await saveDeviceVideosBatch(records);
+
+      const newMetas: DeviceVideoMeta[] = records.map((rec) => {
+        const blobUrl = URL.createObjectURL(rec.blob);
+        deviceObjectUrlsRef.current.set(rec.id, blobUrl);
+        return {
+          id: rec.id,
+          name: rec.name,
+          folder: rec.folder,
+          description: rec.description || '',
+          mimeType: rec.mimeType,
+          size: rec.size,
+          thumbnailDataUrl: rec.thumbnailDataUrl || '',
+          createdAt: rec.createdAt,
+          blobUrl,
+        };
+      });
+
+      setDeviceVideos((prev) => [...newMetas, ...prev]);
+
+      const uniqueFolders = Array.from(new Set(newMetas.map((m) => m.folder)));
+      const firstMeta = newMetas[0];
+      if (firstMeta) {
+        setCurrentFilter(uniqueFolders.length === 1 ? uniqueFolders[0] : 'all');
+        setActiveDeviceVideoId(firstMeta.id);
+        currentVideoIdRef.current = firstMeta.id;
+        setIsPlaying(false);
+      }
+
+      const folderLabel =
+        uniqueFolders.length === 1 ? `“${uniqueFolders[0]}”` : `${uniqueFolders.length}টি ফোল্ডারে`;
+      const skipNote = skippedCount > 0 ? ` (${skippedCount}টি ডুপ্লিকেট বাদ)` : '';
+      showToast(`${folderLabel} ${newMetas.length}টি ভিডিও যোগ হয়েছে — শুধু এই ডিভাইসে সংরক্ষিত!${skipNote}`);
+      setBatchImportModalKind(null);
+      setIsAddTrackModalOpen(false);
+    } catch {
+      showToast('ফোল্ডারের ভিডিও সংরক্ষণ করতে সমস্যা হয়েছে! ডিভাইসে পর্যাপ্ত স্টোরেজ আছে কি না দেখুন।');
+    } finally {
+      setIsSavingDeviceVideo(false);
+      setDeviceFolderImportProgress(null);
+    }
+  };
+
+  const handleImportDeviceFolder = async (fileList: FileList | null) => {
+    if (!effectiveAdminPrivilege || !fileList || fileList.length === 0) return;
+
+    const filesArray = Array.from(fileList).filter(isSupportedVideoFile);
+    if (filesArray.length === 0) {
+      if (deviceFolderInputRef.current) deviceFolderInputRef.current.value = '';
+      showToast('নির্বাচিত ফোল্ডারে কোনো ভিডিও ফাইল পাওয়া যায়নি।');
+      return;
+    }
+
+    filesArray.sort((a, b) => {
+      const pathA = (a as File & { webkitRelativePath?: string }).webkitRelativePath || a.name;
+      const pathB = (b as File & { webkitRelativePath?: string }).webkitRelativePath || b.name;
+      return pathA.localeCompare(pathB, undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    const staged: StagedDeviceItem[] = filesArray.map((file, idx) => ({
+      id: `fld_${Date.now().toString(36)}_${idx}`,
+      file,
+      folder: extractFolderNameFromFile(file, 'ডিভাইস ফোল্ডার'),
+      name: (stripFileExtension(file.name) || 'ডিভাইস ভিডিও').slice(0, 200),
+      sourceLabel: file.name,
+    }));
+
+    if (deviceFolderInputRef.current) deviceFolderInputRef.current.value = '';
+    await commitStagedDeviceVideos(staged);
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -2783,8 +3226,16 @@ export const RajTutorial: React.FC = () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
         });
-        const data = await res.json().catch(() => ({}));
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        const data = isJson ? await res.json().catch(() => ({})) : {};
         if (!res.ok || !data?.token) {
+          if (res.status === 404 || !isJson) {
+            setLoginError(
+              `এই হোস্টিংয়ে পাসওয়ার্ড লগইন সার্ভার সক্রিয় নেই। উপরের "গুগল দিয়ে অ্যাডমিন লগইন" বাটনে ক্লিক করে (${FIREBASE_OWNER_EMAIL}) দিয়ে লগইন করুন।`
+            );
+            return;
+          }
           setLoginError(data?.error || 'পাসওয়ার্ড সেটআপ করা যায়নি।');
           return;
         }
@@ -2812,7 +3263,9 @@ export const RajTutorial: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
       });
-      const data = await res.json().catch(() => ({}));
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson ? await res.json().catch(() => ({})) : {};
       if (res.ok && data?.token) {
         setAdminToken(data.token);
         adminTokenRef.current = data.token;
@@ -2821,6 +3274,14 @@ export const RajTutorial: React.FC = () => {
         setIsLoginModalOpen(false);
         setLoginPassword('');
         showToast('নিরাপদ এডমিন লগইন সফল হয়েছে।');
+        return;
+      }
+      if (data?.needsSetup) {
+        setAdminStatus((prev) => ({ ...prev, needsSetup: true }));
+        setSetupConfirmPassword('');
+        setLoginError(
+          'সার্ভারে এখনো এডমিন পাসওয়ার্ড সেট করা হয়নি। নিচে "পাসওয়ার্ড নিশ্চিত করুন" ঘরে একই পাসওয়ার্ড দিয়ে "সেটআপ ও লগইন" চাপুন অথবা উপরের গুগল বাটন দিয়ে লগইন করুন।'
+        );
         return;
       }
       if (adminAuthConfigured) {
@@ -2838,6 +3299,12 @@ export const RajTutorial: React.FC = () => {
         } catch {
           // ignore fallback error and show server error message
         }
+      }
+      if (res.status === 404 || !isJson) {
+        setLoginError(
+          `এই হোস্টিংয়ে পাসওয়ার্ড লগইন সার্ভার সক্রিয় নেই। উপরের "গুগল দিয়ে অ্যাডমিন লগইন" বাটনে ক্লিক করে (${FIREBASE_OWNER_EMAIL}) দিয়ে লগইন করুন।`
+        );
+        return;
       }
       setLoginError(data?.error || 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।');
     } catch {
@@ -3020,6 +3487,26 @@ export const RajTutorial: React.FC = () => {
     setIsDeletingTrack(true);
     const item = trackToDelete;
     try {
+      if (item.isDeviceVideo) {
+        await deleteDeviceVideo(item.id);
+        const existingUrl = deviceObjectUrlsRef.current.get(item.id);
+        if (existingUrl) {
+          try {
+            URL.revokeObjectURL(existingUrl);
+          } catch {
+            // ignore
+          }
+          deviceObjectUrlsRef.current.delete(item.id);
+        }
+        setDeviceVideos((prev) => prev.filter((dv) => dv.id !== item.id));
+        if (activeDeviceVideoId === item.id) {
+          setActiveDeviceVideoId(null);
+          currentVideoIdRef.current = videos[currentIndex]?.id || videos[0]?.id || null;
+        }
+        setTrackToDelete(null);
+        showToast('ডিভাইস ভিডিওটি সফলভাবে মুছে ফেলা হয়েছে।');
+        return;
+      }
       const next = videos.filter((v) => v.id !== item.id);
       await syncCatalogCollection('videos', next, 'raj_tutorial_videos');
       if (adminAuth.currentUser) {
@@ -3146,6 +3633,21 @@ export const RajTutorial: React.FC = () => {
               setDoc(doc(db, 'videos', v.id), { folder: name }, { merge: true }).catch(() => {});
             });
         }
+        const affectedDevice = deviceVideos.filter((dv) => dv.folder === oldName);
+        if (affectedDevice.length > 0) {
+          await Promise.all(
+            affectedDevice.map((dv) =>
+              updateDeviceVideoMeta(dv.id, {
+                name: dv.name,
+                folder: name,
+                description: dv.description || '',
+              }).catch(() => null)
+            )
+          );
+          setDeviceVideos((prev) =>
+            prev.map((dv) => (dv.folder === oldName ? { ...dv, folder: name } : dv))
+          );
+        }
       }
       setEditingFolderId(null);
       showToast(`ফোল্ডার তথ্য আপডেট হয়েছে!`);
@@ -3179,7 +3681,69 @@ export const RajTutorial: React.FC = () => {
     if (!hasAdminPrivilege) return;
     const folder = (modalSelectedFolder || allVideoFolders[0] || 'সাধারণ').slice(0, 100);
     try {
-      if (addMode === 'single') {
+      if (addMode === 'device') {
+        if (!deviceVideoFile) {
+          showToast('আপনার ডিভাইস থেকে একটি ভিডিও ফাইল নির্বাচন করুন!');
+          return;
+        }
+        const lowerName = deviceVideoFile.name.toLowerCase();
+        const isVideoFile =
+          deviceVideoFile.type.startsWith('video/') ||
+          /\.(mp4|webm|mov|mkv|m4v|avi|ogg|3gp)$/i.test(lowerName);
+        if (!isVideoFile) {
+          showToast('অনুগ্রহ করে একটি সঠিক ভিডিও ফাইল নির্বাচন করুন (MP4, WebM, MOV ইত্যাদি)।');
+          return;
+        }
+        setIsSavingDeviceVideo(true);
+        try {
+          const fallbackTitle = stripFileExtension(deviceVideoFile.name) || 'ডিভাইস ভিডিও';
+          const name = (singleTrackName.trim() || fallbackTitle).slice(0, 200);
+          const description = singleTrackDesc.trim().slice(0, 2000);
+          const id = `dev_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
+          const createdAt = Date.now();
+          const mimeType = deviceVideoFile.type || 'video/mp4';
+          const thumbnailDataUrl = await captureVideoThumbnail(deviceVideoFile);
+          await saveDeviceVideo({
+            id,
+            name,
+            folder,
+            description,
+            mimeType,
+            size: deviceVideoFile.size,
+            thumbnailDataUrl,
+            createdAt,
+            blob: deviceVideoFile,
+          });
+          const blobUrl = URL.createObjectURL(deviceVideoFile);
+          deviceObjectUrlsRef.current.set(id, blobUrl);
+          const meta: DeviceVideoMeta = {
+            id,
+            name,
+            folder,
+            description,
+            mimeType,
+            size: deviceVideoFile.size,
+            thumbnailDataUrl,
+            createdAt,
+            blobUrl,
+          };
+          setDeviceVideos((prev) => [meta, ...prev]);
+          setActiveDeviceVideoId(id);
+          currentVideoIdRef.current = id;
+          setIsPlaying(true);
+          setSingleTrackName('');
+          setSingleTrackDesc('');
+          setDeviceVideoFile(null);
+          if (deviceFileInputRef.current) {
+            deviceFileInputRef.current.value = '';
+          }
+          setIsAddTrackModalOpen(false);
+          showToast('ভিডিওটি শুধু এই ডিভাইসে সংরক্ষিত হয়েছে!');
+        } finally {
+          setIsSavingDeviceVideo(false);
+        }
+        return;
+      } else if (addMode === 'single') {
         const name = (singleTrackName.trim() || 'নতুন টিউটোরিয়াল').slice(0, 200);
         const url = extractUrlFromInput(singleTrackUrl).slice(0, 2000);
         if (!url) {
@@ -3220,6 +3784,7 @@ export const RajTutorial: React.FC = () => {
           }).catch(() => {});
         }
         setVideos(updated);
+        setActiveDeviceVideoId(null);
         currentVideoIdRef.current = docId;
         setCurrentIndex(0);
         setIsPlaying(true);
@@ -3300,8 +3865,9 @@ export const RajTutorial: React.FC = () => {
   const openEditModal = (track: TutorialVideo) => {
     if (!hasAdminPrivilege) return;
     setEditTrackId(track.id);
-    setEditTrackName(track.name);
-    setEditTrackUrl(track.videoUrl || track.youtubeId);
+    setEditTrackIsDevice(Boolean(track.isDeviceVideo));
+    setEditTrackName(track.name || '');
+    setEditTrackUrl(track.isDeviceVideo ? '' : track.videoUrl || track.youtubeId || '');
     setEditTrackFolder(track.folder || 'সাধারণ');
     setEditTrackDesc(track.description || '');
     setIsEditModalOpen(true);
@@ -3314,6 +3880,23 @@ export const RajTutorial: React.FC = () => {
       showToast('ভিডিওর নাম দিন!');
       return;
     }
+    const desc = editTrackDesc.trim().slice(0, 2000);
+    const folder = (editTrackFolder || 'সাধারণ').slice(0, 100);
+    if (editTrackIsDevice) {
+      try {
+        await updateDeviceVideoMeta(editTrackId, { name, folder, description: desc });
+        setDeviceVideos((prev) =>
+          prev.map((dv) =>
+            dv.id === editTrackId ? { ...dv, name, folder, description: desc } : dv
+          )
+        );
+        setIsEditModalOpen(false);
+        showToast('ডিভাইস ভিডিওর তথ্য আপডেট হয়েছে!');
+      } catch {
+        showToast('ডিভাইস ভিডিও আপডেট করতে সমস্যা হয়েছে!');
+      }
+      return;
+    }
     const rawUrl = extractUrlFromInput(editTrackUrl).slice(0, 2000);
     if (!rawUrl) {
       showToast('ভিডিওর লিংক দিন!');
@@ -3324,11 +3907,10 @@ export const RajTutorial: React.FC = () => {
     if (platform === 'youtube') {
       ytId = extractYoutubeId(rawUrl) || editTrackId;
     }
-    const desc = editTrackDesc.trim().slice(0, 2000);
     try {
       const updated = videos.map((v) =>
         v.id === editTrackId
-          ? { ...v, name, youtubeId: ytId, videoUrl: rawUrl, platform, folder: editTrackFolder, description: desc }
+          ? { ...v, name, youtubeId: ytId, videoUrl: rawUrl, platform, folder, description: desc }
           : v
       );
       await syncCatalogCollection('videos', updated, 'raj_tutorial_videos');
@@ -3340,7 +3922,7 @@ export const RajTutorial: React.FC = () => {
             youtubeId: ytId,
             videoUrl: rawUrl,
             platform,
-            folder: editTrackFolder.slice(0, 100),
+            folder,
             description: desc,
           },
           { merge: true }
@@ -3373,15 +3955,219 @@ export const RajTutorial: React.FC = () => {
   };
 
   // ======================== BOOK HANDLERS ========================
+  const commitStagedDevicePdfs = async (stagedItems: StagedDeviceItem[]) => {
+    if (!effectiveAdminPrivilege || stagedItems.length === 0) return;
+
+    const existingKeys = new Set(
+      devicePdfs.map(
+        (dp) => `${dp.folder.trim().toLowerCase()}||${dp.name.trim().toLowerCase()}||${dp.size}`
+      )
+    );
+
+    const toImport: Array<{ file: File; folder: string; name: string; author: string }> = [];
+    let skippedCount = 0;
+
+    for (const item of stagedItems) {
+      const parsed = parsePdfTitleAndAuthor(item.file.name);
+      const resolvedName = (item.name || parsed.name || 'ডিভাইস PDF').trim().slice(0, 200);
+      const resolvedAuthor = (item.author ?? parsed.author).trim().slice(0, 140);
+      const dedupeKey = `${item.folder.trim().toLowerCase()}||${resolvedName.toLowerCase()}||${item.file.size}`;
+      if (existingKeys.has(dedupeKey)) {
+        skippedCount += 1;
+        continue;
+      }
+      existingKeys.add(dedupeKey);
+      toImport.push({ file: item.file, folder: item.folder, name: resolvedName, author: resolvedAuthor });
+    }
+
+    if (toImport.length === 0) {
+      showToast('নির্বাচিত সব PDF ইতিমধ্যেই এই ডিভাইসে যোগ করা আছে।');
+      setBatchImportModalKind(null);
+      return;
+    }
+
+    setIsSavingDevicePdf(true);
+    setDevicePdfFolderProgress({
+      current: 0,
+      total: toImport.length,
+      folderName: toImport[0].folder,
+    });
+
+    try {
+      const baseTime = Date.now();
+      const records: DevicePdfRecord[] = [];
+      for (let i = 0; i < toImport.length; i++) {
+        const entry = toImport[i];
+        setDevicePdfFolderProgress({
+          current: i + 1,
+          total: toImport.length,
+          folderName: entry.folder,
+        });
+        const id = `devpdf_${baseTime.toString(36)}_${i}_${Math.random().toString(36).substring(2, 7)}`;
+        const coverDataUrl = await renderPdfCoverDataUrl(entry.file);
+        records.push({
+          id,
+          name: entry.name,
+          author: entry.author,
+          folder: entry.folder,
+          description: '',
+          mimeType: entry.file.type || 'application/pdf',
+          size: entry.file.size,
+          coverDataUrl,
+          createdAt: baseTime + (toImport.length - i),
+          blob: entry.file,
+        });
+      }
+
+      await saveDevicePdfsBatch(records);
+
+      const newMetas: DevicePdfMeta[] = records.map((rec) => {
+        const blobUrl = URL.createObjectURL(rec.blob);
+        devicePdfObjectUrlsRef.current.set(rec.id, blobUrl);
+        devicePdfBlobsRef.current.set(rec.id, rec.blob);
+        return {
+          id: rec.id,
+          name: rec.name,
+          author: rec.author || '',
+          folder: rec.folder,
+          description: rec.description || '',
+          mimeType: rec.mimeType,
+          size: rec.size,
+          coverDataUrl: rec.coverDataUrl || '',
+          createdAt: rec.createdAt,
+          blobUrl,
+        };
+      });
+
+      setDevicePdfs((prev) => [...newMetas, ...prev]);
+
+      const uniqueFolders = Array.from(new Set(newMetas.map((m) => m.folder)));
+      const firstMeta = newMetas[0];
+      if (firstMeta) {
+        setCurrentBookFilter(uniqueFolders.length === 1 ? uniqueFolders[0] : 'all');
+        setActiveDevicePdfId(firstMeta.id);
+      }
+
+      const folderLabel =
+        uniqueFolders.length === 1 ? `“${uniqueFolders[0]}”` : `${uniqueFolders.length}টি ফোল্ডারে`;
+      const skipNote = skippedCount > 0 ? ` (${skippedCount}টি ডুপ্লিকেট বাদ)` : '';
+      showToast(`${folderLabel} ${newMetas.length}টি PDF যোগ হয়েছে — শুধু এই ডিভাইসে সংরক্ষিত!${skipNote}`);
+      setBatchImportModalKind(null);
+      setIsAddBookModalOpen(false);
+    } catch {
+      showToast('ফোল্ডারের PDF সংরক্ষণ করতে সমস্যা হয়েছে! ডিভাইসে পর্যাপ্ত স্টোরেজ আছে কি না দেখুন।');
+    } finally {
+      setIsSavingDevicePdf(false);
+      setDevicePdfFolderProgress(null);
+    }
+  };
+
+  const handleImportDevicePdfFolder = async (fileList: FileList | null) => {
+    if (!effectiveAdminPrivilege || !fileList || fileList.length === 0) return;
+
+    const filesArray = Array.from(fileList).filter(isSupportedPdfFile);
+    if (filesArray.length === 0) {
+      if (devicePdfFolderInputRef.current) devicePdfFolderInputRef.current.value = '';
+      showToast('নির্বাচিত ফোল্ডারে কোনো PDF ফাইল পাওয়া যায়নি।');
+      return;
+    }
+
+    filesArray.sort((a, b) => {
+      const pathA = (a as File & { webkitRelativePath?: string }).webkitRelativePath || a.name;
+      const pathB = (b as File & { webkitRelativePath?: string }).webkitRelativePath || b.name;
+      return pathA.localeCompare(pathB, undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    const staged: StagedDeviceItem[] = filesArray.map((file, idx) => {
+      const parsed = parsePdfTitleAndAuthor(file.name);
+      return {
+        id: `pfld_${Date.now().toString(36)}_${idx}`,
+        file,
+        folder: extractFolderNameFromFile(file, 'ডিভাইস PDF'),
+        name: (parsed.name || 'ডিভাইস PDF').slice(0, 200),
+        author: parsed.author.slice(0, 140),
+        sourceLabel: file.name,
+      };
+    });
+
+    if (devicePdfFolderInputRef.current) devicePdfFolderInputRef.current.value = '';
+    await commitStagedDevicePdfs(staged);
+  };
+
   const handleAddBookSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasAdminPrivilege) return;
-    const name = newBookName.trim();
-    const author = newBookAuthor.trim();
-    const url = newBookUrl.trim();
-    const coverImage = newBookCoverImage.trim();
     const folder = newBookFolder || allBookFolders[0] || 'ম্যাজিক বই';
     const desc = newBookDesc.trim();
+    const author = newBookAuthor.trim();
+
+    if (bookAddMode === 'device') {
+      if (!devicePdfFile) {
+        showToast('আপনার ডিভাইস থেকে একটি PDF ফাইল নির্বাচন করুন!');
+        return;
+      }
+      if (!isSupportedPdfFile(devicePdfFile)) {
+        showToast('অনুগ্রহ করে একটি সঠিক PDF ফাইল নির্বাচন করুন।');
+        return;
+      }
+      setIsSavingDevicePdf(true);
+      try {
+        const parsed = parsePdfTitleAndAuthor(devicePdfFile.name);
+        const name = (newBookName.trim() || parsed.name || 'ডিভাইস PDF').slice(0, 200);
+        const resolvedAuthor = (author || parsed.author).slice(0, 140);
+        const id = `devpdf_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`;
+        const createdAt = Date.now();
+        const mimeType = devicePdfFile.type || 'application/pdf';
+        const coverDataUrl = await renderPdfCoverDataUrl(devicePdfFile);
+        await saveDevicePdf({
+          id,
+          name,
+          author: resolvedAuthor,
+          folder,
+          description: desc,
+          mimeType,
+          size: devicePdfFile.size,
+          coverDataUrl,
+          createdAt,
+          blob: devicePdfFile,
+        });
+        const blobUrl = URL.createObjectURL(devicePdfFile);
+        devicePdfObjectUrlsRef.current.set(id, blobUrl);
+        devicePdfBlobsRef.current.set(id, devicePdfFile);
+        const meta: DevicePdfMeta = {
+          id,
+          name,
+          author: resolvedAuthor,
+          folder,
+          description: desc,
+          mimeType,
+          size: devicePdfFile.size,
+          coverDataUrl,
+          createdAt,
+          blobUrl,
+        };
+        setDevicePdfs((prev) => [meta, ...prev]);
+        setActiveDevicePdfId(id);
+        setNewBookName('');
+        setNewBookAuthor('');
+        setNewBookDesc('');
+        setDevicePdfFile(null);
+        if (devicePdfFileInputRef.current) {
+          devicePdfFileInputRef.current.value = '';
+        }
+        setIsAddBookModalOpen(false);
+        showToast(`"${name}" PDF-টি শুধু এই ডিভাইসে সংরক্ষিত হয়েছে!`);
+      } catch {
+        showToast('PDF সংরক্ষণ করতে সমস্যা হয়েছে! ডিভাইসে পর্যাপ্ত স্টোরেজ আছে কি না দেখুন।');
+      } finally {
+        setIsSavingDevicePdf(false);
+      }
+      return;
+    }
+
+    const name = newBookName.trim();
+    const url = newBookUrl.trim();
+    const coverImage = newBookCoverImage.trim();
 
     if (!name || !url) {
       showToast('বইয়ের নাম এবং লিংক উভয়ই পূরণ করুন!');
@@ -3416,6 +4202,7 @@ export const RajTutorial: React.FC = () => {
       }
 
       setBooks(nextBooks);
+      setActiveDevicePdfId(null);
       setCurrentBookIndex(0);
       setNewBookName('');
       setNewBookAuthor('');
@@ -3432,9 +4219,10 @@ export const RajTutorial: React.FC = () => {
   const openEditBookModal = (book: TutorialBook) => {
     if (!hasAdminPrivilege) return;
     setEditBookId(book.id);
-    setEditBookName(book.name);
+    setEditBookIsDevice(Boolean(book.isDevicePdf));
+    setEditBookName(book.name || '');
     setEditBookAuthor(book.author || '');
-    setEditBookUrl(book.url);
+    setEditBookUrl(book.isDevicePdf ? '' : book.url || '');
     setEditBookCoverImage(book.coverImage || '');
     setEditBookFolder(book.folder || allBookFolders[0] || 'ম্যাজিক বই');
     setEditBookDesc(book.description || '');
@@ -3446,12 +4234,34 @@ export const RajTutorial: React.FC = () => {
     if (!hasAdminPrivilege || !editBookId) return;
     const name = editBookName.trim();
     const author = editBookAuthor.trim();
-    const url = editBookUrl.trim();
-    const coverImage = editBookCoverImage.trim();
     const folder = editBookFolder || allBookFolders[0] || 'ম্যাজিক বই';
     const desc = editBookDesc.trim();
 
-    if (!name || !url) {
+    if (!name) {
+      showToast('বইয়ের নাম দিন!');
+      return;
+    }
+
+    if (editBookIsDevice) {
+      try {
+        await updateDevicePdfMeta(editBookId, { name, author, folder, description: desc });
+        setDevicePdfs((prev) =>
+          prev.map((dp) =>
+            dp.id === editBookId ? { ...dp, name, author, folder, description: desc } : dp
+          )
+        );
+        setIsEditBookModalOpen(false);
+        showToast('ডিভাইস PDF-এর তথ্য আপডেট হয়েছে!');
+      } catch {
+        showToast('ডিভাইস PDF আপডেট করতে সমস্যা হয়েছে!');
+      }
+      return;
+    }
+
+    const url = editBookUrl.trim();
+    const coverImage = editBookCoverImage.trim();
+
+    if (!url) {
       showToast('বইয়ের নাম এবং লিংক দিন!');
       return;
     }
@@ -3489,10 +4299,31 @@ export const RajTutorial: React.FC = () => {
   const handleDeleteBook = (book: TutorialBook) => {
     if (!hasAdminPrivilege) return;
     setConfirmDialog({
-      message: `"${book.name}" বইটি মুছে ফেলতে চান?`,
+      message: book.isDevicePdf
+        ? `"${book.name}" PDF-টি শুধু এই ডিভাইস থেকে মুছে ফেলতে চান?`
+        : `"${book.name}" বইটি মুছে ফেলতে চান?`,
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
+          if (book.isDevicePdf) {
+            await deleteDevicePdf(book.id);
+            const existingUrl = devicePdfObjectUrlsRef.current.get(book.id);
+            if (existingUrl) {
+              try {
+                URL.revokeObjectURL(existingUrl);
+              } catch {
+                // ignore
+              }
+              devicePdfObjectUrlsRef.current.delete(book.id);
+            }
+            devicePdfBlobsRef.current.delete(book.id);
+            setDevicePdfs((prev) => prev.filter((dp) => dp.id !== book.id));
+            if (activeDevicePdfId === book.id) {
+              setActiveDevicePdfId(null);
+            }
+            showToast('ডিভাইস PDF-টি মুছে ফেলা হয়েছে।');
+            return;
+          }
           const nextBooks = books.filter((b) => b.id !== book.id);
           await syncCatalogCollection('books', nextBooks, 'raj_tutorial_books_v3');
           if (adminAuth.currentUser) {
@@ -3580,6 +4411,22 @@ export const RajTutorial: React.FC = () => {
               setDoc(doc(db, 'books', b.id), { folder: name }, { merge: true }).catch(() => {});
             });
         }
+        const affectedDevicePdfs = devicePdfs.filter((dp) => dp.folder === oldName);
+        if (affectedDevicePdfs.length > 0) {
+          await Promise.all(
+            affectedDevicePdfs.map((dp) =>
+              updateDevicePdfMeta(dp.id, {
+                name: dp.name,
+                author: dp.author || '',
+                folder: name,
+                description: dp.description || '',
+              }).catch(() => null)
+            )
+          );
+          setDevicePdfs((prev) =>
+            prev.map((dp) => (dp.folder === oldName ? { ...dp, folder: name } : dp))
+          );
+        }
         if (currentBookFilter === oldName) {
           setCurrentBookFilter(name);
         }
@@ -3616,28 +4463,30 @@ export const RajTutorial: React.FC = () => {
     });
   };
 
-  // Filtered tracks for Video tab
+  // Filtered tracks for Video tab (device-local videos are strictly included only for logged-in admin on this device)
   const displayedTracks = useMemo(() => {
-    return videos
-      .map((item, originalIndex) => ({ ...item, originalIndex }))
-      .filter((item) => {
-        const folderName = item.folder || 'সাধারণ';
-        if (!effectiveAdminPrivilege && hiddenFolderNamesSet.has(folderName)) {
-          return false;
-        }
-        if (currentFilter !== 'all' && folderName !== currentFilter) {
-          return false;
-        }
-        if (searchQuery) {
-          const q = searchQuery.toLowerCase();
-          const matchName = item.name.toLowerCase().includes(q);
-          const matchFolder = (item.folder || '').toLowerCase().includes(q);
-          const matchDesc = (item.description || '').toLowerCase().includes(q);
-          return matchName || matchFolder || matchDesc;
-        }
-        return true;
-      });
-  }, [videos, currentFilter, searchQuery, effectiveAdminPrivilege, hiddenFolderNamesSet]);
+    const cloudEntries = videos.map((item, originalIndex) => ({ ...item, originalIndex }));
+    const deviceEntries = effectiveAdminPrivilege
+      ? deviceVideoTracks.map((item) => ({ ...item, originalIndex: -1 }))
+      : [];
+    return [...deviceEntries, ...cloudEntries].filter((item) => {
+      const folderName = item.folder || 'সাধারণ';
+      if (!effectiveAdminPrivilege && hiddenFolderNamesSet.has(folderName)) {
+        return false;
+      }
+      if (currentFilter !== 'all' && folderName !== currentFilter) {
+        return false;
+      }
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const matchName = item.name.toLowerCase().includes(q);
+        const matchFolder = (item.folder || '').toLowerCase().includes(q);
+        const matchDesc = (item.description || '').toLowerCase().includes(q);
+        return matchName || matchFolder || matchDesc;
+      }
+      return true;
+    });
+  }, [videos, deviceVideoTracks, currentFilter, searchQuery, effectiveAdminPrivilege, hiddenFolderNamesSet]);
 
   const groupedTracks = useMemo(() => {
     const map: Record<string, typeof displayedTracks> = {};
@@ -3649,24 +4498,26 @@ export const RajTutorial: React.FC = () => {
     return map;
   }, [displayedTracks]);
 
-  // Filtered books for Books tab
+  // Filtered books for Books tab (device-local PDFs are strictly included only for logged-in admin on this device)
   const displayedBooks = useMemo(() => {
-    return books
-      .map((item, originalIndex) => ({ ...item, originalIndex }))
-      .filter((item) => {
-        if (currentBookFilter !== 'all' && (item.folder || 'সাধারণ') !== currentBookFilter) {
-          return false;
-        }
-        if (bookSearchQuery) {
-          const q = bookSearchQuery.toLowerCase();
-          const matchName = item.name.toLowerCase().includes(q);
-          const matchFolder = (item.folder || '').toLowerCase().includes(q);
-          const matchDesc = (item.description || '').toLowerCase().includes(q);
-          return matchName || matchFolder || matchDesc;
-        }
-        return true;
-      });
-  }, [books, currentBookFilter, bookSearchQuery]);
+    const cloudEntries = books.map((item, originalIndex) => ({ ...item, originalIndex }));
+    const deviceEntries = effectiveAdminPrivilege
+      ? devicePdfBooks.map((item) => ({ ...item, originalIndex: -1 }))
+      : [];
+    return [...deviceEntries, ...cloudEntries].filter((item) => {
+      if (currentBookFilter !== 'all' && (item.folder || 'সাধারণ') !== currentBookFilter) {
+        return false;
+      }
+      if (bookSearchQuery) {
+        const q = bookSearchQuery.toLowerCase();
+        const matchName = item.name.toLowerCase().includes(q);
+        const matchFolder = (item.folder || '').toLowerCase().includes(q);
+        const matchDesc = (item.description || '').toLowerCase().includes(q);
+        return matchName || matchFolder || matchDesc;
+      }
+      return true;
+    });
+  }, [books, devicePdfBooks, currentBookFilter, bookSearchQuery, effectiveAdminPrivilege]);
 
   const groupedBooks = useMemo(() => {
     const map: Record<string, typeof displayedBooks> = {};
@@ -3819,6 +4670,7 @@ export const RajTutorial: React.FC = () => {
                 className="h-9 px-3 sm:px-3.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 text-[#051f17] border border-emerald-200/70 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/30 transition-all hover:scale-105 cursor-pointer"
                 onClick={() => {
                   setNewBookFolder(allBookFolders[0] || 'ম্যাজিক বই');
+                  setBookAddMode('cloud');
                   setIsAddBookModalOpen(true);
                 }}
                 title="নতুন বই যোগ করুন"
@@ -4066,8 +4918,8 @@ export const RajTutorial: React.FC = () => {
             type="button"
             className={`main-tab-btn ${activeTab === 'books' ? 'active' : ''}`}
             onClick={() => setActiveTab('books')}
-            title={`বই (${books.length})`}
-            aria-label={`বই (${books.length})`}
+            title={`বই (${visibleBooks.length})`}
+            aria-label={`বই (${visibleBooks.length})`}
           >
             <img
               src="/assets/aistudio/Booooooooooooo_cd018c22.png"
@@ -4161,7 +5013,7 @@ export const RajTutorial: React.FC = () => {
           <div className="pt-1">
             <HomeShowcaseView
               onSelectTab={(tab) => setActiveTab(tab)}
-              counts={{ videos: visibleVideos.length, books: books.length }}
+              counts={{ videos: visibleVideos.length, books: visibleBooks.length }}
               isAdmin={effectiveAdminPrivilege}
               savedOverrides={homeTabOverrides}
               onSaveOverrides={persistHomeTabOverrides}
@@ -4181,11 +5033,21 @@ export const RajTutorial: React.FC = () => {
         {/* ==================== TAB 1: VIDEOS CONTENT ==================== */}
         {activeTab === 'videos' && (
           <div>
-            {/* Multi-Platform Video Player Display (YouTube / Facebook / Google Drive) */}
+            {/* Multi-Platform Video Player Display (YouTube / Facebook / Google Drive / Device-Local) */}
             {currentTrack && (() => {
+              const isLocalDeviceVideo = Boolean(currentTrack.isDeviceVideo);
               const videoInput = currentTrack.videoUrl || currentTrack.youtubeId;
-              const embedData = getVideoEmbedData(videoInput, isPlaying);
-              const isDriveVideo = isGoogleDriveTrack(currentTrack);
+              const embedData = isLocalDeviceVideo
+                ? {
+                    platform: 'direct' as const,
+                    embedUrl: currentTrack.videoUrl || '',
+                    directUrl: '',
+                    platformLabel: 'ডিভাইস ভিডিও (শুধু এই ডিভাইস)',
+                    platformColor: '#34d399',
+                    platformIcon: 'fa-solid fa-mobile-screen-button',
+                  }
+                : getVideoEmbedData(videoInput, isPlaying);
+              const isDriveVideo = !isLocalDeviceVideo && isGoogleDriveTrack(currentTrack);
               const isDriveRestricted = isDriveVideo && !effectiveAdminPrivilege;
               const driveThumbUrl = getTrackDriveThumbnailUrl(currentTrack);
 
@@ -4216,6 +5078,15 @@ export const RajTutorial: React.FC = () => {
                           </div>
                         </div>
                       </div>
+                    ) : isLocalDeviceVideo ? (
+                      <video
+                        key={currentTrack.id}
+                        src={currentTrack.videoUrl}
+                        controls
+                        playsInline
+                        autoPlay={isPlaying}
+                        className="w-full h-full object-contain bg-black rounded-lg"
+                      />
                     ) : embedData.platform === 'direct' ? (
                       <video
                         src={embedData.embedUrl}
@@ -4246,8 +5117,8 @@ export const RajTutorial: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Direct Open in Platform (Hidden for restricted Google Drive videos) */}
-                  {!isDriveRestricted && (
+                  {/* Direct Open in Platform (Hidden for restricted Google Drive & device-local videos) */}
+                  {!isDriveRestricted && !isLocalDeviceVideo && (
                     <div className="video-action-bar" style={{ marginBottom: '8px' }}>
                       <a
                         id="directYtLink"
@@ -4313,7 +5184,7 @@ export const RajTutorial: React.FC = () => {
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
-              <div className="folder-row">
+              <div className="folder-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
                 <select
                   id="folderSelect"
                   className="folder-select"
@@ -4322,7 +5193,7 @@ export const RajTutorial: React.FC = () => {
                 >
                   <option value="all">📁 সব ক্যাটাগরি ({visibleVideos.length})</option>
                   {visibleVideoFolders.map((f) => {
-                    const count = videos.filter((t) => t.folder === f).length;
+                    const count = visibleVideos.filter((t) => (t.folder || 'সাধারণ') === f).length;
                     const isHidden = hiddenFolderNamesSet.has(f);
                     return (
                       <option key={f} value={f}>
@@ -4331,6 +5202,46 @@ export const RajTutorial: React.FC = () => {
                     );
                   })}
                 </select>
+                {effectiveAdminPrivilege && (
+                  <>
+                    <input
+                      key="device-folder-picker"
+                      ref={deviceFolderInputRef}
+                      type="file"
+                      multiple
+                      accept="video/*"
+                      style={{ display: 'none' }}
+                      {...({
+                        webkitdirectory: '',
+                        directory: '',
+                      } as React.InputHTMLAttributes<HTMLInputElement>)}
+                      onChange={(e) => {
+                        void handleImportDeviceFolder(e.target.files);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingDeviceVideo}
+                      onClick={() => setBatchImportModalKind('video')}
+                      className="h-9 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 transition-all"
+                      title="ডিভাইস থেকে এক বা একাধিক ফোল্ডার অথবা ZIP / RAR ফাইল থেকে ভিডিও যোগ করুন (শুধু এই ডিভাইসে সংরক্ষিত থাকবে)"
+                    >
+                      {deviceFolderImportProgress ? (
+                        <>
+                          <i className="fa-solid fa-spinner fa-spin"></i>
+                          <span>
+                            যোগ হচ্ছে {deviceFolderImportProgress.current}/{deviceFolderImportProgress.total}...
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-folder-plus"></i>
+                          <span>ফোল্ডার / ZIP</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
 
               {/* Folder Description when filtered by specific folder (Requirement 2) */}
@@ -4345,7 +5256,7 @@ export const RajTutorial: React.FC = () => {
             </div>
 
             {/* Video List */}
-            <div className="playlist-container" id="playlist" style={{ maxHeight: '460px' }}>
+            <div className="playlist-container" id="playlist" style={{ maxHeight: '560px' }}>
               {Object.keys(groupedTracks).length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '15px', color: '#888', fontSize: '12px' }}>
                   কোনো ভিডিও পাওয়া যায়নি
@@ -4416,19 +5327,43 @@ export const RajTutorial: React.FC = () => {
                       )}
 
                       {tracks.map((track) => {
-                        const isActive = track.originalIndex === currentIndex;
-                        const isDriveTrack = isGoogleDriveTrack(track);
+                        const isDevice = Boolean(track.isDeviceVideo);
+                        const isActive = isDevice
+                          ? activeDeviceVideoId === track.id
+                          : activeDeviceVideoId === null && track.originalIndex === currentIndex;
+                        const isDriveTrack = !isDevice && isGoogleDriveTrack(track);
                         const driveThumb = isDriveTrack ? getTrackDriveThumbnailUrl(track) : '';
                         return (
                           <div
                             key={track.id}
                             className={`playlist-item ${isActive ? 'active' : ''}`}
-                            onClick={() => loadAndPlayTrack(track.originalIndex, true)}
+                            onClick={() =>
+                              isDevice
+                                ? loadAndPlayDeviceTrack(track.id, true)
+                                : loadAndPlayTrack(track.originalIndex, true)
+                            }
                           >
                             <div className="track-left">
-                              {isDriveTrack && driveThumb ? (
+                              {isDevice ? (
                                 <div
-                                  className={`w-14 h-8 rounded-md overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+                                  className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none flex items-center justify-center ${
+                                    isActive ? 'border-white/80 shadow-sm' : 'border-emerald-400/50'
+                                  }`}
+                                >
+                                  {track.thumbnailDataUrl ? (
+                                    <img
+                                      src={track.thumbnailDataUrl}
+                                      alt={track.name}
+                                      className="w-full h-full object-cover"
+                                      draggable={false}
+                                    />
+                                  ) : (
+                                    <i className="fa-solid fa-film text-emerald-300 text-lg"></i>
+                                  )}
+                                </div>
+                              ) : isDriveTrack && driveThumb ? (
+                                <div
+                                  className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
                                     isActive ? 'border-white/80 shadow-sm' : 'border-amber-500/40'
                                   }`}
                                   onContextMenu={(e) => e.preventDefault()}
@@ -4479,14 +5414,27 @@ export const RajTutorial: React.FC = () => {
                                     <i
                                       className={iconClass}
                                       style={{
-                                        fontSize: '13px',
+                                        fontSize: '20px',
                                         color: isActive ? '#12121e' : iconColor,
                                       }}
                                     ></i>
                                   );
                                 })()
                               )}
-                              <span className="truncate">{track.name}</span>
+                              <span className="line-clamp-2 break-words">{track.name}</span>
+                              {isDevice && (
+                                <span
+                                  title="শুধু এই ডিভাইসে সংরক্ষিত"
+                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ml-1 flex items-center gap-1 ${
+                                    isActive
+                                      ? 'bg-black/25 text-[#062218]'
+                                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                                  }`}
+                                >
+                                  <i className="fa-solid fa-mobile-screen-button text-[8px]"></i>
+                                  <span>ডিভাইস</span>
+                                </span>
+                              )}
                               {track.description && (
                                 <span
                                   title="বিবরণ রয়েছে"
@@ -4561,15 +5509,15 @@ export const RajTutorial: React.FC = () => {
                   onChange={(e) => setBookSearchQuery(e.target.value)}
                 />
               </div>
-              <div className="folder-row">
+              <div className="folder-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
                 <select
                   className="folder-select"
                   value={currentBookFilter}
                   onChange={(e) => setCurrentBookFilter(e.target.value)}
                 >
-                  <option value="all">📚 সব বইয়ের ফোল্ডার ({books.length})</option>
+                  <option value="all">📚 সব বইয়ের ফোল্ডার ({visibleBooks.length})</option>
                   {allBookFolders.map((bf) => {
-                    const count = books.filter((b) => b.folder === bf).length;
+                    const count = visibleBooks.filter((b) => (b.folder || 'সাধারণ') === bf).length;
                     return (
                       <option key={bf} value={bf}>
                         📁 {bf} ({count})
@@ -4577,6 +5525,46 @@ export const RajTutorial: React.FC = () => {
                     );
                   })}
                 </select>
+                {effectiveAdminPrivilege && (
+                  <>
+                    <input
+                      key="device-pdf-folder-picker"
+                      ref={devicePdfFolderInputRef}
+                      type="file"
+                      multiple
+                      accept="application/pdf,.pdf"
+                      style={{ display: 'none' }}
+                      {...({
+                        webkitdirectory: '',
+                        directory: '',
+                      } as React.InputHTMLAttributes<HTMLInputElement>)}
+                      onChange={(e) => {
+                        void handleImportDevicePdfFolder(e.target.files);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingDevicePdf}
+                      onClick={() => setBatchImportModalKind('pdf')}
+                      className="h-9 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60 transition-all"
+                      title="ডিভাইস থেকে এক বা একাধিক ফোল্ডার অথবা ZIP / RAR ফাইল থেকে PDF যোগ করুন (শুধু এই ডিভাইসে সংরক্ষিত থাকবে)"
+                    >
+                      {devicePdfFolderProgress ? (
+                        <>
+                          <i className="fa-solid fa-spinner fa-spin"></i>
+                          <span>
+                            যোগ হচ্ছে {devicePdfFolderProgress.current}/{devicePdfFolderProgress.total}...
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-folder-plus"></i>
+                          <span>PDF / ZIP</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
 
               {/* Book Folder Description when filtered */}
@@ -4638,39 +5626,57 @@ export const RajTutorial: React.FC = () => {
                       {/* Responsive CSS Grid of All Book Covers (3 cols mobile, 4 cols desktop, no inner scrollbar) */}
                       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 my-2 overflow-visible">
                         {folderBooks.map((book) => {
-                          const isActive = book.originalIndex === currentBookIndex;
+                          const isDevicePdf = Boolean(book.isDevicePdf);
+                          const isActive = isDevicePdf
+                            ? activeDevicePdfId === book.id
+                            : activeDevicePdfId === null && book.originalIndex === currentBookIndex;
                           return (
                             <div
                               key={book.id}
                               className={`bg-[#18182b] hover:bg-[#202038] border ${
-                                isActive ? 'border-[#00d2ff] bg-[#1e1e38] shadow-md' : 'border-white/10'
+                                isActive
+                                  ? isDevicePdf
+                                    ? 'border-emerald-400 bg-[#132620] shadow-md'
+                                    : 'border-[#00d2ff] bg-[#1e1e38] shadow-md'
+                                  : isDevicePdf
+                                    ? 'border-emerald-400/35'
+                                    : 'border-white/10'
                               } rounded-xl sm:rounded-2xl p-1.5 sm:p-2.5 flex flex-col items-center text-center cursor-pointer transition-all hover:-translate-y-0.5 relative group`}
                               onClick={() => {
-                                setCurrentBookIndex(book.originalIndex);
+                                if (isDevicePdf) {
+                                  setActiveDevicePdfId(book.id);
+                                } else {
+                                  setActiveDevicePdfId(null);
+                                  setCurrentBookIndex(book.originalIndex);
+                                }
                                 document.getElementById('pdf-reader-section')?.scrollIntoView({ behavior: 'smooth' });
                               }}
                             >
-                              {/* Book cover / thumbnail badge with 14cm x 21.6cm aspect ratio */}
-                              <div
-                                className="w-full aspect-[14/21.6] rounded-lg sm:rounded-xl overflow-hidden flex-shrink-0 shadow-lg border border-amber-500/40 bg-[#161626] relative mb-1.5 sm:mb-2"
-                                onClick={(e) => {
-                                  if (book.coverImage) {
-                                    e.stopPropagation();
-                                    setCoverPreviewModalImage(book.coverImage || null);
-                                  }
-                                }}
-                                title={book.coverImage ? "বড় করে কভার দেখতে ক্লিক করুন" : undefined}
-                              >
-                                <SafeImage
-                                  src={book.coverImage}
-                                  alt={book.name}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  fallbackIcon="fa-book-open"
-                                />
-                                {book.coverImage && (
-                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
-                                    <i className="fa-solid fa-magnifying-glass-plus text-xs text-amber-300"></i>
+                              {isDevicePdf && (
+                                <span
+                                  title="শুধু এই ডিভাইসে সংরক্ষিত"
+                                  className="absolute top-2 right-2 z-10 text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/90 text-[#052016] shadow flex items-center gap-0.5"
+                                >
+                                  <i className="fa-solid fa-mobile-screen-button text-[7px]"></i>
+                                  <span>ডিভাইস</span>
+                                </span>
+                              )}
+                              {/* Book cover / thumbnail badge with 14cm x 21.6cm aspect ratio — clicking opens the PDF below */}
+                              <div className="w-full aspect-[14/21.6] rounded-lg sm:rounded-xl overflow-hidden flex-shrink-0 shadow-lg border border-amber-500/40 bg-[#161626] relative mb-1.5 sm:mb-2 flex items-center justify-center">
+                                {isDevicePdf && !book.coverImage ? (
+                                  <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0f2922] to-[#121629] text-emerald-300 p-2">
+                                    <i className="fa-solid fa-file-pdf text-2xl sm:text-3xl mb-1"></i>
+                                    <span className="text-[9px] text-emerald-200/80 font-semibold">
+                                      {book.deviceSize ? formatFileSize(book.deviceSize) : 'PDF'}
+                                    </span>
                                   </div>
+                                ) : (
+                                  <SafeImage
+                                    src={book.coverImage}
+                                    alt={book.name}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    fallbackIcon="fa-book-open"
+                                  />
                                 )}
                               </div>
 
@@ -4704,34 +5710,51 @@ export const RajTutorial: React.FC = () => {
               {currentBook ? (
                 <div>
                   <div
-                    className="w-full bg-[#0e0e1a] rounded-xl overflow-hidden border border-[#00d2ff]/30 shadow-lg relative mb-2"
-                    style={{ height: '420px' }}
+                    className={`w-full bg-[#0e0e1a] rounded-xl overflow-hidden border shadow-lg relative mb-2 pdf-preview-frame ${
+                      currentBook.isDevicePdf ? 'is-device border-emerald-400/45' : 'border-[#00d2ff]/30'
+                    }`}
                   >
-                    <iframe
-                      key={`top-${bookViewerMode}-${currentBook.id}`}
-                      src={
-                        bookViewerMode === 'drive'
-                          ? getEmbedPdfUrl(currentBook.url)
-                          : getDocsViewerEmbedUrl(currentBook.url)
-                      }
-                      className="w-full h-full border-0 bg-[#161622]"
-                      title={currentBook.name}
-                      allow="autoplay; fullscreen"
-                    >
-                      এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
-                      <a
-                        href={getDriveDirectViewUrl(currentBook.url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#00d2ff] underline font-semibold"
+                    {currentBook.isDevicePdf ? (
+                      <DevicePdfCanvasViewer
+                        key={`top-device-${currentBook.id}`}
+                        blob={devicePdfBlobsRef.current.get(currentBook.id) || null}
+                        fallbackUrl={currentBook.url}
+                        title={currentBook.name}
+                      />
+                    ) : (
+                      <iframe
+                        key={`top-${bookViewerMode}-${currentBook.id}`}
+                        src={
+                          bookViewerMode === 'drive'
+                            ? getEmbedPdfUrl(currentBook.url)
+                            : getDocsViewerEmbedUrl(currentBook.url)
+                        }
+                        className="w-full h-full border-0 bg-[#161622]"
+                        title={currentBook.name}
+                        allow="autoplay; fullscreen"
                       >
-                        গুগল ড্রাইভ বা নতুন ট্যাবে পড়ুন
-                      </a>।
-                    </iframe>
+                        এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
+                        <a
+                          href={getDriveDirectViewUrl(currentBook.url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#00d2ff] underline font-semibold"
+                        >
+                          গুগল ড্রাইভ বা নতুন ট্যাবে পড়ুন
+                        </a>।
+                      </iframe>
+                    )}
                   </div>
 
-                  {/* Google Drive Sharing Guidance Notice */}
-                  {extractDriveId(currentBook.url) && (
+                  {/* Device PDF / Google Drive Guidance Notice */}
+                  {currentBook.isDevicePdf ? (
+                    <div className="w-full bg-emerald-500/10 border border-emerald-400/30 rounded-xl px-3 py-1.5 mb-2 text-[11px] text-emerald-200 flex items-center gap-1.5">
+                      <i className="fa-solid fa-shield-halved text-emerald-300 text-xs flex-shrink-0"></i>
+                      <span>
+                        শুধু এই ডিভাইসে সংরক্ষিত। বড় করে পড়তে <strong>'পড়তে ক্লিক করুন'</strong> চাপুন বা প্রয়োজনে <strong>'ডাউনলোড'</strong> করুন।
+                      </span>
+                    </div>
+                  ) : extractDriveId(currentBook.url) ? (
                     <div className="w-full bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 mb-2 text-[11px] text-amber-200/90 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
@@ -4740,38 +5763,40 @@ export const RajTutorial: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                  )}
+                  ) : null}
 
                   {/* Book Action Bar (Read & Download & Admin Edit/Delete) */}
                   <div className="flex items-center justify-center gap-2 flex-wrap mb-2">
-                    {/* Engine Switcher */}
-                    <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-full border border-white/10 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setBookViewerMode('drive')}
-                        className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
-                          bookViewerMode === 'drive'
-                            ? 'bg-amber-500 text-black font-bold shadow'
-                            : 'text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        <i className="fa-brands fa-google-drive"></i>
-                        <span>ড্রাইভ</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBookViewerMode('docs')}
-                        className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
-                          bookViewerMode === 'docs'
-                            ? 'bg-amber-500 text-black font-bold shadow'
-                            : 'text-zinc-300 hover:text-white'
-                        }`}
-                        title="বিকল্প গুগল ডক্স ভিউয়ার"
-                      >
-                        <i className="fa-solid fa-file-pdf"></i>
-                        <span>বিকল্প ডক্স</span>
-                      </button>
-                    </div>
+                    {/* Engine Switcher (Cloud / Drive books only) */}
+                    {!currentBook.isDevicePdf && (
+                      <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-full border border-white/10 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setBookViewerMode('drive')}
+                          className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                            bookViewerMode === 'drive'
+                              ? 'bg-amber-500 text-black font-bold shadow'
+                              : 'text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          <i className="fa-brands fa-google-drive"></i>
+                          <span>ড্রাইভ</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBookViewerMode('docs')}
+                          className={`px-2.5 py-1 rounded-full transition-all text-[11px] font-medium flex items-center gap-1 cursor-pointer ${
+                            bookViewerMode === 'docs'
+                              ? 'bg-amber-500 text-black font-bold shadow'
+                              : 'text-zinc-300 hover:text-white'
+                          }`}
+                          title="বিকল্প গুগল ডক্স ভিউয়ার"
+                        >
+                          <i className="fa-solid fa-file-pdf"></i>
+                          <span>বিকল্প ডক্স</span>
+                        </button>
+                      </div>
+                    )}
 
                     <button
                       type="button"
@@ -4782,22 +5807,24 @@ export const RajTutorial: React.FC = () => {
                       <span>পড়তে ক্লিক করুন</span>
                     </button>
 
-                    <a
-                      href={getDriveDirectViewUrl(currentBook.url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="bg-[#25253b] hover:bg-[#00d2ff] hover:text-[#12121e] text-[#00d2ff] border border-[#00d2ff]/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-                      title="সরাসরি গুগল ড্রাইভে খুলুন"
-                    >
-                      <i className="fa-solid fa-arrow-up-right-from-square"></i>
-                      <span>ড্রাইভে খুলুন</span>
-                    </a>
+                    {!currentBook.isDevicePdf && (
+                      <a
+                        href={getDriveDirectViewUrl(currentBook.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="bg-[#25253b] hover:bg-[#00d2ff] hover:text-[#12121e] text-[#00d2ff] border border-[#00d2ff]/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                        title="সরাসরি গুগল ড্রাইভে খুলুন"
+                      >
+                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                        <span>ড্রাইভে খুলুন</span>
+                      </a>
+                    )}
 
                     <a
-                      href={getDownloadPdfUrl(currentBook.url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download
+                      href={currentBook.isDevicePdf ? currentBook.url : getDownloadPdfUrl(currentBook.url)}
+                      target={currentBook.isDevicePdf ? undefined : '_blank'}
+                      rel={currentBook.isDevicePdf ? undefined : 'noopener noreferrer'}
+                      download={currentBook.isDevicePdf ? `${currentBook.name}.pdf` : true}
                       className="bg-emerald-500/20 hover:bg-emerald-500 hover:text-white text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
                     >
                       <i className="fa-solid fa-download"></i>
@@ -5684,15 +6711,19 @@ export const RajTutorial: React.FC = () => {
         </div>
       )}
 
-      {/* Add Video Modal (with YouTube / Facebook / Google Drive Support) */}
+      {/* Add Video Modal (with YouTube / Facebook / Google Drive / Device-Local Support) */}
       {effectiveAdminPrivilege && isAddTrackModalOpen && (
         <div className="modal-overlay" id="addTrackModal">
           <div className="modal-card">
             <div className="modal-header">
               <h3>
-                <i className="fa-solid fa-film text-[#00d2ff]"></i> ভিডিও যোগ করুন (YouTube / Facebook / Drive)
+                <i className="fa-solid fa-film text-[#00d2ff]"></i> ভিডিও যোগ করুন (YouTube / Facebook / Drive / Device)
               </h3>
-              <button className="modal-close" onClick={() => setIsAddTrackModalOpen(false)}>
+              <button
+                className="modal-close"
+                disabled={isSavingDeviceVideo}
+                onClick={() => setIsAddTrackModalOpen(false)}
+              >
                 &times;
               </button>
             </div>
@@ -5713,7 +6744,7 @@ export const RajTutorial: React.FC = () => {
               </div>
 
               <div className="form-group">
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-small"
@@ -5736,14 +6767,110 @@ export const RajTutorial: React.FC = () => {
                   >
                     বাল্ক পেস্ট (একাধিক)
                   </button>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    style={{
+                      background: addMode === 'device' ? '#34d399' : '#2a2a40',
+                      color: addMode === 'device' ? '#062218' : '#34d399',
+                    }}
+                    onClick={() => setAddMode('device')}
+                  >
+                    <i className="fa-solid fa-mobile-screen-button mr-1"></i> ডিভাইস ভিডিও
+                  </button>
                 </div>
               </div>
 
-              {addMode === 'single' ? (
-                <div>
+              {addMode === 'device' ? (
+                <div key="add-mode-device">
+                  <div className="mb-3 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200 leading-relaxed flex items-start gap-2">
+                    <i className="fa-solid fa-shield-halved mt-0.5 text-emerald-300"></i>
+                    <span>
+                      এই ভিডিওগুলো শুধু আপনার এই ডিভাইসে সংরক্ষিত থাকবে। লগআউট করলে বা সাধারণ ব্যবহারকারীর কাছে দেখাবে না; একই ডিভাইসে আবার লগইন করলেই দেখা যাবে।
+                    </span>
+                  </div>
+                  <div className="mb-3">
+                    <button
+                      type="button"
+                      disabled={isSavingDeviceVideo}
+                      onClick={() => setBatchImportModalKind('video')}
+                      className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-all"
+                    >
+                      {deviceFolderImportProgress ? (
+                        <>
+                          <i className="fa-solid fa-spinner fa-spin"></i>
+                          <span>
+                            “{deviceFolderImportProgress.folderName}” থেকে যোগ হচ্ছে ({deviceFolderImportProgress.current}/{deviceFolderImportProgress.total})...
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-folder-plus text-emerald-300"></i>
+                          <span>একাধিক ফোল্ডার / ZIP / RAR যোগ করুন</span>
+                        </>
+                      )}
+                    </button>
+                    <p className="text-[10px] text-zinc-400 mt-1 mb-0 text-center">
+                      ফোল্ডার বা ZIP/RAR চিনিয়ে দিলে ভেতরের ফোল্ডার নাম অনুযায়ী ভিডিওগুলো যোগ হবে।
+                    </p>
+                  </div>
+                  <div className="form-group">
+                    <label>অথবা একটি ভিডিও ফাইল নির্বাচন করুন:</label>
+                    <input
+                      key="device-file-input"
+                      ref={deviceFileInputRef}
+                      type="file"
+                      accept="video/*"
+                      className="form-control"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setDeviceVideoFile(file);
+                        if (file && !singleTrackName.trim()) {
+                          setSingleTrackName(stripFileExtension(file.name));
+                        }
+                      }}
+                    />
+                    {deviceVideoFile && (
+                      <div className="mt-1.5 text-[11px] text-emerald-300 flex items-center justify-between gap-2 bg-[#1a1a2e] border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+                        <span className="truncate flex items-center gap-1.5">
+                          <i className="fa-solid fa-file-video"></i>
+                          {deviceVideoFile.name}
+                        </span>
+                        <span className="shrink-0 text-zinc-300 font-semibold">
+                          {formatFileSize(deviceVideoFile.size)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <div className="form-group">
                     <label>ভিডিওর নাম / শিরোনাম:</label>
                     <input
+                      key="device-track-name"
+                      type="text"
+                      className="form-control"
+                      placeholder="ভিডিওর নাম..."
+                      value={singleTrackName}
+                      onChange={(e) => setSingleTrackName(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>ভিডিও বিবরণ / টেক্সট (ঐচ্ছিক):</label>
+                    <textarea
+                      key="device-track-desc"
+                      className="form-control"
+                      rows={3}
+                      placeholder="এই ভিডিওর সাথে কোনো লেখা বা বিবরণ রাখতে চাইলে এখানে লিখুন..."
+                      value={singleTrackDesc}
+                      onChange={(e) => setSingleTrackDesc(e.target.value)}
+                    />
+                  </div>
+                </div>
+              ) : addMode === 'single' ? (
+                <div key="add-mode-single">
+                  <div className="form-group">
+                    <label>ভিডিওর নাম / শিরোনাম:</label>
+                    <input
+                      key="single-track-name"
                       type="text"
                       className="form-control"
                       placeholder="ভিডিওর নাম..."
@@ -5754,6 +6881,7 @@ export const RajTutorial: React.FC = () => {
                   <div className="form-group">
                     <label>ভিডিও লিংক বা আইডি (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ):</label>
                     <input
+                      key="single-track-url"
                       type="text"
                       className="form-control"
                       placeholder="ইউটিউব, ফেসবুক ভিডিও লিংক অথবা গুগল ড্রাইভ ভিডিও লিংক পেস্ট করুন..."
@@ -5777,6 +6905,7 @@ export const RajTutorial: React.FC = () => {
                   <div className="form-group">
                     <label>ভিডিও বিবরণ / টেক্সট (ঐচ্ছিক):</label>
                     <textarea
+                      key="single-track-desc"
                       className="form-control"
                       rows={3}
                       placeholder="এই ভিডিওর সাথে কোনো লেখা বা বিবরণ রাখতে চাইলে এখানে লিখুন..."
@@ -5786,13 +6915,14 @@ export const RajTutorial: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <div>
+                <div key="add-mode-bulk">
                   <div className="form-group">
                     <label>প্রতি লাইনে পেস্ট করুন (ঐচ্ছিক: নাম | লিংক | বিবরণ):</label>
                     <p className="text-[10px] text-zinc-400 mb-1">
                       ইউটিউব, ফেসবুক ভিডিও লিংক অথবা গুগল ড্রাইভ ভিডিও লিংক সাপোর্ট করে।
                     </p>
                     <textarea
+                      key="bulk-track-text"
                       className="form-control"
                       rows={5}
                       placeholder={`ভিডিও ১ | https://youtu.be/jTtdGFSoIZQ | বিবরণ নোট\nফেসবুক ভিডিও | https://www.facebook.com/watch/?v=123456 | বিবরণ\nগুগল ড্রাইভ ভিডিও | https://drive.google.com/file/d/1a2b3c4d5e/preview | বিবরণ`}
@@ -5804,11 +6934,29 @@ export const RajTutorial: React.FC = () => {
               )}
             </div>
             <div className="modal-footer">
-              <button className="btn-cancel" onClick={() => setIsAddTrackModalOpen(false)}>
+              <button
+                className="btn-cancel"
+                disabled={isSavingDeviceVideo}
+                onClick={() => setIsAddTrackModalOpen(false)}
+              >
                 বাতিল
               </button>
-              <button className="btn-submit" onClick={handleSubmitNewTracks}>
-                ক্লাউডে যোগ করুন
+              <button
+                className="btn-submit"
+                disabled={isSavingDeviceVideo}
+                onClick={handleSubmitNewTracks}
+              >
+                {addMode === 'device' ? (
+                  isSavingDeviceVideo ? (
+                    <>
+                      <i className="fa-solid fa-spinner fa-spin mr-1"></i> সংরক্ষণ হচ্ছে...
+                    </>
+                  ) : (
+                    'এই ডিভাইসে যোগ করুন'
+                  )
+                ) : (
+                  'ক্লাউডে যোগ করুন'
+                )}
               </button>
             </div>
           </div>
@@ -5837,27 +6985,42 @@ export const RajTutorial: React.FC = () => {
                   onChange={(e) => setEditTrackName(e.target.value)}
                 />
               </div>
-              <div className="form-group">
-                <label>ভিডিও লিংক বা আইডি (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ):</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={editTrackUrl}
-                  onChange={(e) => setEditTrackUrl(e.target.value)}
-                />
-                {editTrackUrl.trim() && (() => {
-                  const p = detectVideoPlatform(editTrackUrl.trim());
-                  return (
-                    <div className="mt-1 text-[11px] flex items-center gap-1.5 text-zinc-300">
-                      <span className="text-zinc-400">চিহ্নিত প্ল্যাটফর্ম:</span>
-                      {p === 'youtube' && <span className="text-red-400 font-medium flex items-center gap-1"><i className="fa-brands fa-youtube"></i> YouTube</span>}
-                      {p === 'facebook' && <span className="text-blue-400 font-medium flex items-center gap-1"><i className="fa-brands fa-facebook"></i> Facebook Video</span>}
-                      {p === 'drive' && <span className="text-amber-400 font-medium flex items-center gap-1"><i className="fa-brands fa-google-drive"></i> Google Drive Video</span>}
-                      {p === 'direct' && <span className="text-cyan-400 font-medium flex items-center gap-1"><i className="fa-solid fa-video"></i> Direct Video URL</span>}
-                    </div>
-                  );
-                })()}
-              </div>
+              {editTrackIsDevice ? (
+                <div className="form-group">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200 flex items-center gap-2">
+                    <i className="fa-solid fa-mobile-screen-button text-emerald-300"></i>
+                    <span>
+                      শুধু এই ডিভাইসের ভিডিও — ফাইলটি এই ব্রাউজারে সংরক্ষিত আছে।
+                      {(() => {
+                        const dv = deviceVideos.find((item) => item.id === editTrackId);
+                        return dv ? ` (${formatFileSize(dv.size)})` : '';
+                      })()}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="form-group">
+                  <label>ভিডিও লিংক বা আইডি (ইউটিউব, ফেসবুক বা গুগল ড্রাইভ):</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={editTrackUrl}
+                    onChange={(e) => setEditTrackUrl(e.target.value)}
+                  />
+                  {editTrackUrl.trim() && (() => {
+                    const p = detectVideoPlatform(editTrackUrl.trim());
+                    return (
+                      <div className="mt-1 text-[11px] flex items-center gap-1.5 text-zinc-300">
+                        <span className="text-zinc-400">চিহ্নিত প্ল্যাটফর্ম:</span>
+                        {p === 'youtube' && <span className="text-red-400 font-medium flex items-center gap-1"><i className="fa-brands fa-youtube"></i> YouTube</span>}
+                        {p === 'facebook' && <span className="text-blue-400 font-medium flex items-center gap-1"><i className="fa-brands fa-facebook"></i> Facebook Video</span>}
+                        {p === 'drive' && <span className="text-amber-400 font-medium flex items-center gap-1"><i className="fa-brands fa-google-drive"></i> Google Drive Video</span>}
+                        {p === 'direct' && <span className="text-cyan-400 font-medium flex items-center gap-1"><i className="fa-solid fa-video"></i> Direct Video URL</span>}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
               <div className="form-group">
                 <label>ক্যাটাগরি / ফোল্ডার:</label>
                 <select
@@ -5917,7 +7080,9 @@ export const RajTutorial: React.FC = () => {
                 আপনি কি নিশ্চিতভাবে <strong className="text-[#00d2ff]">"{trackToDelete.name}"</strong> ভিডিওটি মুছে ফেলতে চান?
               </p>
               <p className="text-[11px] text-zinc-400">
-                মুছে ফেললে এটি প্লেলিস্ট এবং ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে সরে যাবে।
+                {trackToDelete.isDeviceVideo
+                  ? 'মুছে ফেললে এটি শুধু এই ডিভাইস থেকে স্থায়ীভাবে সরে যাবে।'
+                  : 'মুছে ফেললে এটি প্লেলিস্ট এবং ক্লাউড ডাটাবেস থেকে স্থায়ীভাবে সরে যাবে।'}
               </p>
             </div>
             <div className="modal-footer flex items-center justify-end gap-2">
@@ -5956,20 +7121,51 @@ export const RajTutorial: React.FC = () => {
       {/* ======================== BOOKS MODALS ======================== */}
       {/* ============================================================== */}
 
-      {/* Add Book Modal (Requirement 3) */}
+      {/* Add Book Modal (Cloud / Device-Local PDF & PDF Folder Support) */}
       {effectiveAdminPrivilege && isAddBookModalOpen && (
         <div className="modal-overlay" id="addBookModal">
           <div className="modal-card">
             <div className="modal-header">
               <h3>
-                <i className="fa-solid fa-book-medical text-[#00d2ff]"></i> নতুন বই যোগ করুন
+                <i className="fa-solid fa-book-medical text-[#00d2ff]"></i> নতুন বই / PDF যোগ করুন
               </h3>
-              <button className="modal-close" onClick={() => setIsAddBookModalOpen(false)}>
+              <button
+                className="modal-close"
+                disabled={isSavingDevicePdf}
+                onClick={() => setIsAddBookModalOpen(false)}
+              >
                 &times;
               </button>
             </div>
             <form onSubmit={handleAddBookSubmit}>
               <div className="modal-body">
+                <div className="form-group">
+                  <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      style={{
+                        background: bookAddMode === 'cloud' ? '#00d2ff' : '#2a2a40',
+                        color: bookAddMode === 'cloud' ? '#12121e' : '#00d2ff',
+                      }}
+                      onClick={() => setBookAddMode('cloud')}
+                    >
+                      ক্লাউড / লিংক
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      style={{
+                        background: bookAddMode === 'device' ? '#34d399' : '#2a2a40',
+                        color: bookAddMode === 'device' ? '#062218' : '#34d399',
+                      }}
+                      onClick={() => setBookAddMode('device')}
+                    >
+                      <i className="fa-solid fa-mobile-screen-button mr-1"></i> ডিভাইস PDF
+                    </button>
+                  </div>
+                </div>
+
                 <div className="form-group">
                   <label>বই এর ফোল্ডার / ক্যাটাগরি:</label>
                   <select
@@ -5985,93 +7181,210 @@ export const RajTutorial: React.FC = () => {
                   </select>
                 </div>
 
-                <div className="form-group">
-                  <label>বই:</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="যেমন: পাই টেস্ট"
-                    value={newBookName}
-                    onChange={(e) => setNewBookName(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>লেখক:</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="যেমন: শাহানী রাজীব"
-                    value={newBookAuthor}
-                    onChange={(e) => setNewBookAuthor(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>বই এর লিংক (গুগল ড্রাইভ লিংক বা পিডিএফ URL):</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="https://drive.google.com/file/d/... বা PDF লিংক"
-                    value={newBookUrl}
-                    onChange={(e) => setNewBookUrl(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
-                    value={newBookCoverImage}
-                    onChange={(e) => setNewBookCoverImage(e.target.value)}
-                  />
-                  <p className="text-[10px] text-zinc-400 mt-1">
-                    💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
-                  </p>
-                  {newBookCoverImage.trim() && (
-                    <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
-                      <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
-                        <SafeImage
-                          src={newBookCoverImage.trim()}
-                          alt="কভার প্রিভিউ"
-                          className="w-full h-full object-cover"
-                          fallbackIcon="fa-image"
-                        />
-                      </div>
-                      <div className="text-[11px] text-zinc-300">
-                        <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
-                        <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{newBookCoverImage.trim()}</div>
-                      </div>
+                {bookAddMode === 'device' ? (
+                  <div key="book-add-device">
+                    <div className="mb-3 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200 leading-relaxed flex items-start gap-2">
+                      <i className="fa-solid fa-shield-halved mt-0.5 text-emerald-300"></i>
+                      <span>
+                        সব PDF শুধু এই ডিভাইসের লোকাল স্টোরেজে (IndexedDB) সংরক্ষিত থাকবে—লগআউট করলে বা সাধারণ ব্যবহারকারীর কাছে দেখাবে না, আর একই ডিভাইসে আবার লগইন করলেই দেখা ও পড়া যাবে।
+                      </span>
                     </div>
-                  )}
-                </div>
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        disabled={isSavingDevicePdf}
+                        onClick={() => setBatchImportModalKind('pdf')}
+                        className="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-all"
+                      >
+                        {devicePdfFolderProgress ? (
+                          <>
+                            <i className="fa-solid fa-spinner fa-spin"></i>
+                            <span>
+                              “{devicePdfFolderProgress.folderName}” থেকে যোগ হচ্ছে ({devicePdfFolderProgress.current}/{devicePdfFolderProgress.total})...
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <i className="fa-solid fa-folder-plus text-emerald-300"></i>
+                            <span>একাধিক ফোল্ডার / ZIP / RAR যোগ করুন</span>
+                          </>
+                        )}
+                      </button>
+                      <p className="text-[10px] text-zinc-400 mt-1 mb-0 text-center">
+                        ফোল্ডার বা ZIP/RAR চিনিয়ে দিলে ভেতরের ফোল্ডার নাম অনুযায়ী PDF গুলো যোগ হবে।
+                      </p>
+                    </div>
+                    <div className="form-group">
+                      <label>অথবা একটি PDF ফাইল নির্বাচন করুন:</label>
+                      <input
+                        key="device-pdf-file-input"
+                        ref={devicePdfFileInputRef}
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        className="form-control"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          setDevicePdfFile(file);
+                          if (file) {
+                            const parsed = parsePdfTitleAndAuthor(file.name);
+                            setNewBookName(parsed.name);
+                            setNewBookAuthor(parsed.author);
+                          }
+                        }}
+                      />
+                      {devicePdfFile && (
+                        <div className="mt-1.5 text-[11px] text-emerald-300 flex items-center justify-between gap-2 bg-[#1a1a2e] border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+                          <span className="truncate flex items-center gap-1.5">
+                            <i className="fa-solid fa-file-pdf"></i>
+                            {devicePdfFile.name}
+                          </span>
+                          <span className="shrink-0 text-zinc-300 font-semibold">
+                            {formatFileSize(devicePdfFile.size)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="form-group">
+                      <label>বই / PDF এর নাম:</label>
+                      <input
+                        key="device-pdf-name"
+                        type="text"
+                        className="form-control"
+                        placeholder="ফাইল সিলেক্ট করলে নাম স্বয়ংক্রিয়ভাবে বসবে..."
+                        value={newBookName}
+                        onChange={(e) => setNewBookName(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>লেখক (ঐচ্ছিক):</label>
+                      <input
+                        key="device-pdf-author"
+                        type="text"
+                        className="form-control"
+                        placeholder="যেমন: শাহানী রাজীব"
+                        value={newBookAuthor}
+                        onChange={(e) => setNewBookAuthor(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>টেক্সট (ঐচ্ছিক):</label>
+                      <textarea
+                        key="device-pdf-desc"
+                        className="form-control"
+                        rows={3}
+                        placeholder="এই PDF সম্পর্কে কোনো নোট..."
+                        value={newBookDesc}
+                        onChange={(e) => setNewBookDesc(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div key="book-add-cloud">
+                    <div className="form-group">
+                      <label>বই:</label>
+                      <input
+                        key="cloud-book-name"
+                        type="text"
+                        className="form-control"
+                        placeholder="যেমন: পাই টেস্ট"
+                        value={newBookName}
+                        onChange={(e) => setNewBookName(e.target.value)}
+                        required
+                      />
+                    </div>
 
-                <div className="form-group">
-                  <label>টেক্সট (ঐচ্ছিক):</label>
-                  <textarea
-                    className="form-control"
-                    rows={3}
-                    placeholder="যেমন: বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।"
-                    value={newBookDesc}
-                    onChange={(e) => setNewBookDesc(e.target.value)}
-                  />
-                </div>
+                    <div className="form-group">
+                      <label>লেখক:</label>
+                      <input
+                        key="cloud-book-author"
+                        type="text"
+                        className="form-control"
+                        placeholder="যেমন: শাহানী রাজীব"
+                        value={newBookAuthor}
+                        onChange={(e) => setNewBookAuthor(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>বই এর লিংক (গুগল ড্রাইভ লিংক বা পিডিএফ URL):</label>
+                      <input
+                        key="cloud-book-url"
+                        type="text"
+                        className="form-control"
+                        placeholder="https://drive.google.com/file/d/... বা PDF লিংক"
+                        value={newBookUrl}
+                        onChange={(e) => setNewBookUrl(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
+                      <input
+                        key="cloud-book-cover"
+                        type="text"
+                        className="form-control"
+                        placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
+                        value={newBookCoverImage}
+                        onChange={(e) => setNewBookCoverImage(e.target.value)}
+                      />
+                      <p className="text-[10px] text-zinc-400 mt-1">
+                        💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
+                      </p>
+                      {newBookCoverImage.trim() && (
+                        <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
+                          <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
+                            <SafeImage
+                              src={newBookCoverImage.trim()}
+                              alt="কভার প্রিভিউ"
+                              className="w-full h-full object-cover"
+                              fallbackIcon="fa-image"
+                            />
+                          </div>
+                          <div className="text-[11px] text-zinc-300">
+                            <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
+                            <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{newBookCoverImage.trim()}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <label>টেক্সট (ঐচ্ছিক):</label>
+                      <textarea
+                        key="cloud-book-desc"
+                        className="form-control"
+                        rows={3}
+                        placeholder="যেমন: বইটি সংগ্রহ করতে হোম পেজ থাকা কন্টাক্টস এ যোগাযোগ করুন।"
+                        value={newBookDesc}
+                        onChange={(e) => setNewBookDesc(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="modal-footer">
                 <button
                   type="button"
                   className="btn-cancel"
+                  disabled={isSavingDevicePdf}
                   onClick={() => setIsAddBookModalOpen(false)}
                 >
                   বাতিল
                 </button>
-                <button type="submit" className="btn-submit">
-                  বই যোগ করুন
+                <button type="submit" className="btn-submit" disabled={isSavingDevicePdf}>
+                  {bookAddMode === 'device' ? (
+                    isSavingDevicePdf ? (
+                      <>
+                        <i className="fa-solid fa-spinner fa-spin mr-1"></i> সংরক্ষণ হচ্ছে...
+                      </>
+                    ) : (
+                      'এই ডিভাইসে যোগ করুন'
+                    )
+                  ) : (
+                    'বই যোগ করুন'
+                  )}
                 </button>
               </div>
             </form>
@@ -6129,46 +7442,65 @@ export const RajTutorial: React.FC = () => {
                   />
                 </div>
 
-                <div className="form-group">
-                  <label>বই এর লিংক (গুগল ড্রাইভ বা PDF URL):</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    value={editBookUrl}
-                    onChange={(e) => setEditBookUrl(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
-                    value={editBookCoverImage}
-                    onChange={(e) => setEditBookCoverImage(e.target.value)}
-                  />
-                  <p className="text-[10px] text-zinc-400 mt-1">
-                    💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
-                  </p>
-                  {editBookCoverImage.trim() && (
-                    <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
-                      <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
-                        <SafeImage
-                          src={editBookCoverImage.trim()}
-                          alt="কভার প্রিভিউ"
-                          className="w-full h-full object-cover"
-                          fallbackIcon="fa-image"
-                        />
-                      </div>
-                      <div className="text-[11px] text-zinc-300">
-                        <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
-                        <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{editBookCoverImage.trim()}</div>
-                      </div>
+                {editBookIsDevice ? (
+                  <div key="edit-book-device-notice" className="form-group">
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-[11px] text-emerald-200 flex items-center gap-2">
+                      <i className="fa-solid fa-mobile-screen-button text-emerald-300"></i>
+                      <span>
+                        শুধু এই ডিভাইসের PDF — ফাইলটি এই ব্রাউজারে সংরক্ষিত আছে।
+                        {(() => {
+                          const dp = devicePdfs.find((item) => item.id === editBookId);
+                          return dp ? ` (${formatFileSize(dp.size)})` : '';
+                        })()}
+                      </span>
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div key="edit-book-cloud-fields">
+                    <div className="form-group">
+                      <label>বই এর লিংক (গুগল ড্রাইভ বা PDF URL):</label>
+                      <input
+                        key="edit-book-url"
+                        type="text"
+                        className="form-control"
+                        value={editBookUrl}
+                        onChange={(e) => setEditBookUrl(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>বইয়ের কভার ইমেজ লিংক (ঐচ্ছিক):</label>
+                      <input
+                        key="edit-book-cover"
+                        type="text"
+                        className="form-control"
+                        placeholder="গুগল ড্রাইভ লিংক, /assets/aistudio/... বা যেকোনো ছবির URL"
+                        value={editBookCoverImage}
+                        onChange={(e) => setEditBookCoverImage(e.target.value)}
+                      />
+                      <p className="text-[10px] text-zinc-400 mt-1">
+                        💡 গুগল ড্রাইভের ছবি বা যেকোনো ওয়েবসাইটের ছবির লিংক দিতে পারেন। ড্রাইভে ফাইলটি 'Anyone with the link' শেয়ার করা থাকলে স্বয়ংক্রিয়ভাবে ছবি দেখাবে।
+                      </p>
+                      {editBookCoverImage.trim() && (
+                        <div className="mt-1.5 flex items-center gap-2.5 bg-[#25253b] p-2 rounded-lg border border-white/10">
+                          <div className="w-10 h-14 rounded overflow-hidden shadow flex-shrink-0 bg-[#141424]">
+                            <SafeImage
+                              src={editBookCoverImage.trim()}
+                              alt="কভার প্রিভিউ"
+                              className="w-full h-full object-cover"
+                              fallbackIcon="fa-image"
+                            />
+                          </div>
+                          <div className="text-[11px] text-zinc-300">
+                            <div className="font-semibold text-amber-300">কভার লাইভ প্রিভিউ</div>
+                            <div className="text-[10px] text-zinc-400 truncate max-w-[220px]">{editBookCoverImage.trim()}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="form-group">
                   <label>টেক্সট (ঐচ্ছিক):</label>
@@ -6346,51 +7678,55 @@ export const RajTutorial: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Engine Switcher */}
-              <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-lg border border-white/10 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setBookViewerMode('drive')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
-                    bookViewerMode === 'drive'
-                      ? 'bg-amber-500 text-black font-bold shadow'
-                      : 'text-zinc-300 hover:text-white'
-                  }`}
-                  title="স্ট্যান্ডার্ড গুগল ড্রাইভ প্রিভিউ"
-                >
-                  <i className="fa-brands fa-google-drive text-[11px]"></i>
-                  <span className="hidden sm:inline">ড্রাইভ প্রিভিউ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBookViewerMode('docs')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
-                    bookViewerMode === 'docs'
-                      ? 'bg-amber-500 text-black font-bold shadow'
-                      : 'text-zinc-300 hover:text-white'
-                  }`}
-                  title="বিকল্প গুগল ডক্স ভিউয়ার (কুকিজ সমস্যা হলে এটি কাজ করে)"
-                >
-                  <i className="fa-solid fa-file-pdf text-[11px]"></i>
-                  <span className="hidden sm:inline">বিকল্প ডক্স ভিউয়ার</span>
-                </button>
-              </div>
+              {/* Engine Switcher (Cloud / Drive books only) */}
+              {!currentBook.isDevicePdf && (
+                <div className="flex items-center bg-[#1c1c30] p-0.5 rounded-lg border border-white/10 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setBookViewerMode('drive')}
+                    className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
+                      bookViewerMode === 'drive'
+                        ? 'bg-amber-500 text-black font-bold shadow'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                    title="স্ট্যান্ডার্ড গুগল ড্রাইভ প্রিভিউ"
+                  >
+                    <i className="fa-brands fa-google-drive text-[11px]"></i>
+                    <span className="hidden sm:inline">ড্রাইভ প্রিভিউ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBookViewerMode('docs')}
+                    className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 cursor-pointer ${
+                      bookViewerMode === 'docs'
+                        ? 'bg-amber-500 text-black font-bold shadow'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                    title="বিকল্প গুগল ডক্স ভিউয়ার (কুকিজ সমস্যা হলে এটি কাজ করে)"
+                  >
+                    <i className="fa-solid fa-file-pdf text-[11px]"></i>
+                    <span className="hidden sm:inline">বিকল্প ডক্স ভিউয়ার</span>
+                  </button>
+                </div>
+              )}
 
+              {!currentBook.isDevicePdf && (
+                <a
+                  href={getDriveDirectViewUrl(currentBook.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bg-[#24243b] hover:bg-cyan-500 hover:text-black text-cyan-300 border border-cyan-400/30 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+                  title="সরাসরি গুগল ড্রাইভে পড়ুন বা খুলুন"
+                >
+                  <i className="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+                  <span className="hidden sm:inline">ড্রাইভে খুলুন</span>
+                </a>
+              )}
               <a
-                href={getDriveDirectViewUrl(currentBook.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="bg-[#24243b] hover:bg-cyan-500 hover:text-black text-cyan-300 border border-cyan-400/30 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
-                title="সরাসরি গুগল ড্রাইভে পড়ুন বা খুলুন"
-              >
-                <i className="fa-solid fa-arrow-up-right-from-square text-xs"></i>
-                <span className="hidden sm:inline">ড্রাইভে খুলুন</span>
-              </a>
-              <a
-                href={getDownloadPdfUrl(currentBook.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                download
+                href={currentBook.isDevicePdf ? currentBook.url : getDownloadPdfUrl(currentBook.url)}
+                target={currentBook.isDevicePdf ? undefined : '_blank'}
+                rel={currentBook.isDevicePdf ? undefined : 'noopener noreferrer'}
+                download={currentBook.isDevicePdf ? `${currentBook.name}.pdf` : true}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
                 title="বইটি ডাউনলোড করুন"
               >
@@ -6408,8 +7744,13 @@ export const RajTutorial: React.FC = () => {
             </div>
           </div>
 
-          {/* Google Drive Sharing Guidance Notice */}
-          {extractDriveId(currentBook.url) && (
+          {/* Device PDF / Google Drive Sharing Guidance Notice */}
+          {currentBook.isDevicePdf ? (
+            <div className="w-full max-w-6xl bg-emerald-500/10 border border-emerald-400/30 rounded-xl px-3 py-1.5 my-1 text-[11px] text-emerald-200 flex items-center gap-1.5">
+              <i className="fa-solid fa-mobile-screen-button text-emerald-300 text-xs flex-shrink-0"></i>
+              <span>শুধু এই ডিভাইসে সংরক্ষিত PDF (লগআউট করলে বা সাধারণ ব্যবহারকারীর কাছে দেখাবে না)।</span>
+            </div>
+          ) : extractDriveId(currentBook.url) ? (
             <div className="w-full max-w-6xl bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 my-1 text-[11px] text-amber-200/90 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <i className="fa-solid fa-circle-info text-amber-400 text-xs flex-shrink-0"></i>
@@ -6418,34 +7759,44 @@ export const RajTutorial: React.FC = () => {
                 </span>
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* User's Specified Centered Fullscreen Iframe Viewport */}
           <div
             className="w-full flex-1 my-2 flex items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[#12121e] shadow-2xl relative"
             style={{ width: '92%', height: '88%' }}
           >
-            <iframe
-              key={`full-${bookViewerMode}-${currentBook.id}`}
-              src={
-                bookViewerMode === 'drive'
-                  ? getEmbedPdfUrl(currentBook.url)
-                  : getDocsViewerEmbedUrl(currentBook.url)
-              }
-              className="w-full h-full border-none bg-[#12121e]"
-              title={currentBook.name}
-              allow="autoplay; fullscreen"
-            >
-              এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
-              <a
-                href={getDriveDirectViewUrl(currentBook.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-amber-400 font-bold underline"
+            {currentBook.isDevicePdf ? (
+              <DevicePdfCanvasViewer
+                key={`full-device-${currentBook.id}`}
+                blob={devicePdfBlobsRef.current.get(currentBook.id) || null}
+                fallbackUrl={currentBook.url}
+                title={currentBook.name}
+                fullscreen
+              />
+            ) : (
+              <iframe
+                key={`full-${bookViewerMode}-${currentBook.id}`}
+                src={
+                  bookViewerMode === 'drive'
+                    ? getEmbedPdfUrl(currentBook.url)
+                    : getDocsViewerEmbedUrl(currentBook.url)
+                }
+                className="w-full h-full border-none bg-[#12121e]"
+                title={currentBook.name}
+                allow="autoplay; fullscreen"
               >
-                গুগল ড্রাইভে পিডিএফ পড়ুন
-              </a>।
-            </iframe>
+                এই ব্রাউজারে সরাসরি পিডিএফ প্রদর্শিত হচ্ছে না। অনুগ্রহ করে{' '}
+                <a
+                  href={getDriveDirectViewUrl(currentBook.url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-400 font-bold underline"
+                >
+                  গুগল ড্রাইভে পিডিএফ পড়ুন
+                </a>।
+              </iframe>
+            )}
           </div>
 
           {/* Bottom Footer Info */}
@@ -7278,6 +8629,30 @@ export const RajTutorial: React.FC = () => {
         syncInfo={catalogSyncInfo}
         showToast={showToast}
       />
+      {/* Admin-only Multi-Folder & ZIP/RAR Batch Import Modal (Videos & PDFs) */}
+      {effectiveAdminPrivilege && batchImportModalKind && (
+        <DeviceBatchImportModal
+          kind={batchImportModalKind}
+          isOpen={true}
+          onClose={() => setBatchImportModalKind(null)}
+          onCommit={
+            batchImportModalKind === 'video'
+              ? commitStagedDeviceVideos
+              : commitStagedDevicePdfs
+          }
+          isSaving={
+            batchImportModalKind === 'video'
+              ? isSavingDeviceVideo
+              : isSavingDevicePdf
+          }
+          saveProgress={
+            batchImportModalKind === 'video'
+              ? deviceFolderImportProgress
+              : devicePdfFolderProgress
+          }
+          onNotify={showToast}
+        />
+      )}
     </div>
   );
 };

@@ -297,7 +297,11 @@ export async function verifyAdminCredentials(emailInput: string, passwordInput: 
       return { ok: false as const, error: 'ইমেইল বা পাসওয়ার্ড সঠিক নয়।' };
     }
     if (!store.adminPasswordHash) {
-      return { ok: false as const, error: 'প্রথমবার এডমিন পাসওয়ার্ড সেটআপ সম্পন্ন করুন।' };
+      return {
+        ok: false as const,
+        needsSetup: true,
+        error: 'প্রথমবার এডমিন পাসওয়ার্ড সেটআপ সম্পন্ন করুন।',
+      };
     }
     if (verifyScryptHash(password, store.adminPasswordHash)) {
       return {
