@@ -24,6 +24,7 @@ import {
   getWorkspaceAccessToken,
   clearWorkspaceAccessToken,
   signInCloudAdminWithGoogle,
+  resolveCloudAdminRedirectResult,
 } from '../firebase';
 import {
   uploadImageToDriveFolder,
@@ -577,10 +578,12 @@ export const RajTutorial: React.FC = () => {
     adminEmail: string;
     needsSetup: boolean;
     envConfigured: boolean;
+    backendAvailable: boolean | null;
   }>({
     adminEmail: OWNER_EMAIL,
     needsSetup: false,
     envConfigured: false,
+    backendAvailable: null,
   });
 
   // Header Dropdown Menu State
@@ -588,6 +591,7 @@ export const RajTutorial: React.FC = () => {
 
   // Login Modal States
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [showPasswordFallbackForm, setShowPasswordFallbackForm] = useState(false);
   const [loginEmail, setLoginEmail] = useState(OWNER_EMAIL);
   const [loginPassword, setLoginPassword] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
@@ -1771,66 +1775,95 @@ export const RajTutorial: React.FC = () => {
     }
   };
 
+  const completeCloudAdminSignIn = async (user: NonNullable<typeof adminAuth.currentUser>) => {
+    const email = (user.email || '').trim().toLowerCase();
+    let authorized = Boolean(
+      user.emailVerified &&
+        (email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase())
+    );
+    if (!authorized && user.emailVerified && user.email) {
+      try {
+        const snap = await getDocFromServer(doc(db, 'admin_access', user.email));
+        authorized = snap.exists();
+      } catch {
+        authorized = false;
+      }
+    }
+    if (!authorized) {
+      await signOut(adminAuth).catch(() => {});
+      const msg = `অননুমোদিত ইমেইল (${user.email || ''})। ক্লাউড ডাটাবেস এডিটের জন্য ${FIREBASE_OWNER_EMAIL} দিয়ে লগইন করুন।`;
+      setLoginError(msg);
+      showToast(msg);
+      return;
+    }
+    setIsCloudAdminConnected(true);
+    if (!adminTokenRef.current) {
+      setAuthRole(
+        email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase()
+          ? 'main_admin'
+          : 'co_admin'
+      );
+      setLoggedInEmail(user.email || FIREBASE_OWNER_EMAIL);
+    }
+    setIsLoginModalOpen(false);
+
+    // Push any existing local/server home tabs & site texts straight into Cloud Firestore
+    let migrated = false;
+    if (homeTabOverridesRef.current.length > 0) {
+      await writeHomeTabsToFirestore([], homeTabOverridesRef.current);
+      migrated = true;
+    }
+    if (siteTextRulesRef.current.length > 0) {
+      await writeSiteTextsToFirestore([], siteTextRulesRef.current);
+      migrated = true;
+    }
+    const timeLabel = new Date().toLocaleTimeString('bn-BD', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    setCatalogSyncInfo({
+      status: migrated ? 'synced' : 'idle',
+      cloudConnected: true,
+      ...(migrated ? { lastSyncedAt: timeLabel } : {}),
+    });
+    showToast('ক্লাউড ডাটাবেস (Firestore) সংযুক্ত ও সিঙ্ক হয়েছে!');
+  };
+
   const handleConnectCloudAdmin = async () => {
     setLoginError('');
     setIsSubmittingAuth(true);
     try {
-      const user = await signInCloudAdminWithGoogle();
-      const email = (user.email || '').trim().toLowerCase();
-      let authorized = Boolean(
-        user.emailVerified &&
-          (email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase())
-      );
-      if (!authorized && user.emailVerified && user.email) {
-        try {
-          const snap = await getDocFromServer(doc(db, 'admin_access', user.email));
-          authorized = snap.exists();
-        } catch {
-          authorized = false;
-        }
-      }
-      if (!authorized) {
-        await signOut(adminAuth).catch(() => {});
-        const msg = `অননুমোদিত ইমেইল (${user.email || ''})। ক্লাউড ডাটাবেস এডিটের জন্য ${FIREBASE_OWNER_EMAIL} দিয়ে লগইন করুন।`;
-        setLoginError(msg);
-        showToast(msg);
+      const outcome = await signInCloudAdminWithGoogle();
+      if (outcome.status === 'redirecting') {
+        showToast('গুগল লগইন পেজে নেওয়া হচ্ছে...');
         return;
       }
-      setIsCloudAdminConnected(true);
-      if (!adminTokenRef.current) {
-        setAuthRole(
-          email === FIREBASE_OWNER_EMAIL || email === OWNER_EMAIL.toLowerCase()
-            ? 'main_admin'
-            : 'co_admin'
-        );
-        setLoggedInEmail(user.email || FIREBASE_OWNER_EMAIL);
-      }
-      setIsLoginModalOpen(false);
-
-      // Push any existing local/server home tabs & site texts straight into Cloud Firestore
-      let migrated = false;
-      if (homeTabOverridesRef.current.length > 0) {
-        await writeHomeTabsToFirestore([], homeTabOverridesRef.current);
-        migrated = true;
-      }
-      if (siteTextRulesRef.current.length > 0) {
-        await writeSiteTextsToFirestore([], siteTextRulesRef.current);
-        migrated = true;
-      }
-      const timeLabel = new Date().toLocaleTimeString('bn-BD', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      setCatalogSyncInfo({
-        status: migrated ? 'synced' : 'idle',
-        cloudConnected: true,
-        ...(migrated ? { lastSyncedAt: timeLabel } : {}),
-      });
-      showToast('ক্লাউড ডাটাবেস (Firestore) সংযুক্ত ও সিঙ্ক হয়েছে!');
+      await completeCloudAdminSignIn(outcome.user);
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         showToast('গুগল লগইন বাতিল করা হয়েছে।');
+      } else if (code === 'auth/popup-blocked') {
+        const msg = 'ব্রাউজার বা ইনস্টল করা অ্যাপে পপআপ ব্লক করা হয়েছে। পপআপ Allow করে আবার চেষ্টা করুন।';
+        setLoginError(msg);
+        showToast(msg);
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        const msg = `এই ডোমেইনটি (${host}) Firebase Auth-এর Authorized Domains-এ যুক্ত নেই। তাই গুগল লগইন হচ্ছে না—ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।`;
+        setLoginError(msg);
+        showToast(msg);
+      } else if (code === 'auth/network-request-failed') {
+        const msg = 'ইন্টারনেট সংযোগে সমস্যা হয়েছে। সংযোগ যাচাই করে আবার চেষ্টা করুন।';
+        setLoginError(msg);
+        showToast(msg);
+      } else if (code === 'auth/web-storage-unsupported') {
+        const msg = 'এই অ্যাপ উইন্ডোতে স্টোরেজ বা কুকি বন্ধ থাকায় গুগল লগইন হচ্ছে না। Chrome ব্রাউজার থেকে খুলে চেষ্টা করুন।';
+        setLoginError(msg);
+        showToast(msg);
+      } else if (code === 'auth/operation-not-supported-in-this-environment') {
+        const msg = 'ইনস্টল করা অ্যাপের এই ভিউতে পপআপ লগইন সমর্থিত নয়। মূল ব্রাউজার দিয়ে খুলে লগইন করুন।';
+        setLoginError(msg);
+        showToast(msg);
       } else {
         const msg = 'গুগল ক্লাউড লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।';
         setLoginError(msg);
@@ -1843,7 +1876,10 @@ export const RajTutorial: React.FC = () => {
 
   const refreshAdminStatus = async () => {
     try {
-      const res = await fetch('/api/admin/status', { cache: 'no-store' });
+      const res = await fetch('/api/admin/status', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
       const contentType = res.headers.get('content-type') || '';
       if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
@@ -1851,13 +1887,22 @@ export const RajTutorial: React.FC = () => {
           adminEmail: data.adminEmail || OWNER_EMAIL,
           needsSetup: Boolean(data.needsSetup),
           envConfigured: Boolean(data.envConfigured),
+          backendAvailable: true,
         });
         if (data.adminEmail && !loginEmail) {
           setLoginEmail(data.adminEmail);
         }
+      } else {
+        setAdminStatus((prev) => ({
+          ...prev,
+          backendAvailable: false,
+        }));
       }
     } catch {
-      // ignore
+      setAdminStatus((prev) => ({
+        ...prev,
+        backendAvailable: false,
+      }));
     }
   };
 
@@ -2506,6 +2551,11 @@ export const RajTutorial: React.FC = () => {
 
   useEffect(() => {
     if (!adminAuthConfigured) return;
+    void resolveCloudAdminRedirectResult().then((redirectUser) => {
+      if (redirectUser) {
+        void completeCloudAdminSignIn(redirectUser);
+      }
+    });
     let stopMembership: (() => void) | undefined;
     const unsubscribe = onAuthStateChanged(adminAuth, (user) => {
       stopMembership?.();
@@ -3223,6 +3273,8 @@ export const RajTutorial: React.FC = () => {
       try {
         const res = await fetch('/api/admin/setup', {
           method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
         });
@@ -3260,6 +3312,8 @@ export const RajTutorial: React.FC = () => {
     try {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, password: loginPassword }),
       });
@@ -6332,79 +6386,100 @@ export const RajTutorial: React.FC = () => {
                   </div>
                 )}
 
-                {adminStatus.needsSetup ? (
-                  <div className="bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs px-3 py-2.5 rounded-xl mb-3 leading-relaxed">
-                    প্রথমবার ব্যবহারের জন্য মূল এডমিন (<strong>{adminStatus.adminEmail}</strong>)-এর পাসওয়ার্ড সেট করুন। একবার সেট করার পর এই পাসওয়ার্ড দিয়েই লগইন করতে পারবেন।
-                  </div>
-                ) : (
-                  <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
-                    অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
-                  </p>
-                )}
-
                 {loginError && (
                   <div className="bg-red-500/20 border border-red-500/50 text-red-300 text-xs px-3 py-2 rounded-lg mb-3 flex items-center gap-2">
-                    <i className="fa-solid fa-circle-exclamation text-sm"></i>
+                    <i className="fa-solid fa-circle-exclamation text-sm shrink-0"></i>
                     <span>{loginError}</span>
                   </div>
                 )}
 
-                <div className="form-group">
-                  <label htmlFor="admin-email">ইমেইল এড্রেস:</label>
-                  <input
-                    id="admin-email"
-                    autoComplete="username"
-                    type="email"
-                    className="form-control"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder={adminStatus.adminEmail || OWNER_EMAIL}
-                    readOnly={adminStatus.needsSetup}
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="admin-password">
-                    {adminStatus.needsSetup ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর):' : 'পাসওয়ার্ড:'}
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      id="admin-password"
-                      autoComplete={adminStatus.needsSetup ? 'new-password' : 'current-password'}
-                      type={showPassword ? 'text' : 'password'}
-                      className="form-control"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="পাসওয়ার্ড দিন..."
-                      required
-                      autoFocus
-                    />
+                {adminAuthConfigured &&
+                adminStatus.backendAvailable === false &&
+                !showPasswordFallbackForm ? (
+                  <div className="bg-sky-500/12 border border-sky-400/30 text-sky-100 text-xs px-3 py-2.5 rounded-xl mb-1 leading-relaxed flex flex-col gap-2">
+                    <span>
+                      এই ইনস্টল করা অ্যাপের হোস্টিংয়ে সার্ভার পাসওয়ার্ড লগইন চালু নেই। তাই উপরে সবুজ{' '}
+                      <strong>“গুগল দিয়ে অ্যাডমিন লগইন”</strong> বাটনে ক্লিক করে{' '}
+                      <strong>{FIREBASE_OWNER_EMAIL}</strong> দিয়ে সরাসরি লগইন করুন।
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setShowPassword((p) => !p)}
-                      className="absolute right-3 text-zinc-400 hover:text-white text-xs cursor-pointer"
-                      title={showPassword ? 'লুকান' : 'দেখুন'}
+                      onClick={() => setShowPasswordFallbackForm(true)}
+                      className="self-start text-[11px] font-semibold text-zinc-300 underline hover:text-white cursor-pointer"
                     >
-                      <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                      ইমেইল ও পাসওয়ার্ড ফর্ম দেখুন
                     </button>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {adminStatus.needsSetup ? (
+                      <div className="bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs px-3 py-2.5 rounded-xl mb-3 leading-relaxed">
+                        প্রথমবার ব্যবহারের জন্য মূল এডমিন (<strong>{adminStatus.adminEmail}</strong>)-এর পাসওয়ার্ড সেট করুন। একবার সেট করার পর এই পাসওয়ার্ড দিয়েই লগইন করতে পারবেন।
+                      </div>
+                    ) : (
+                      <p className="text-xs text-zinc-300 mb-3 leading-relaxed">
+                        অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন:
+                      </p>
+                    )}
 
-                {adminStatus.needsSetup && (
-                  <div className="form-group">
-                    <label htmlFor="admin-password-confirm">পাসওয়ার্ড নিশ্চিত করুন:</label>
-                    <input
-                      id="admin-password-confirm"
-                      autoComplete="new-password"
-                      type={showPassword ? 'text' : 'password'}
-                      className="form-control"
-                      value={setupConfirmPassword}
-                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
-                      placeholder="পুনরায় পাসওয়ার্ড দিন..."
-                      required
-                    />
-                  </div>
+                    <div className="form-group">
+                      <label htmlFor="admin-email">ইমেইল এড্রেস:</label>
+                      <input
+                        id="admin-email"
+                        autoComplete="username"
+                        type="email"
+                        className="form-control"
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder={adminStatus.adminEmail || OWNER_EMAIL}
+                        readOnly={adminStatus.needsSetup}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="admin-password">
+                        {adminStatus.needsSetup ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর):' : 'পাসওয়ার্ড:'}
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          id="admin-password"
+                          autoComplete={adminStatus.needsSetup ? 'new-password' : 'current-password'}
+                          type={showPassword ? 'text' : 'password'}
+                          className="form-control"
+                          value={loginPassword}
+                          onChange={(e) => setLoginPassword(e.target.value)}
+                          placeholder="পাসওয়ার্ড দিন..."
+                          required
+                          autoFocus={adminStatus.backendAvailable !== false}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((p) => !p)}
+                          className="absolute right-3 text-zinc-400 hover:text-white text-xs cursor-pointer"
+                          title={showPassword ? 'লুকান' : 'দেখুন'}
+                        >
+                          <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                        </button>
+                      </div>
+                    </div>
+
+                    {adminStatus.needsSetup && (
+                      <div className="form-group">
+                        <label htmlFor="admin-password-confirm">পাসওয়ার্ড নিশ্চিত করুন:</label>
+                        <input
+                          id="admin-password-confirm"
+                          autoComplete="new-password"
+                          type={showPassword ? 'text' : 'password'}
+                          className="form-control"
+                          value={setupConfirmPassword}
+                          onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                          placeholder="পুনরায় পাসওয়ার্ড দিন..."
+                          required
+                        />
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -6416,17 +6491,24 @@ export const RajTutorial: React.FC = () => {
                     setIsLoginModalOpen(false);
                     setLoginError('');
                     setSetupConfirmPassword('');
+                    setShowPasswordFallbackForm(false);
                   }}
                 >
                   বাতিল
                 </button>
-                <button type="submit" className="btn-submit" disabled={isSubmittingAuth}>
-                  {isSubmittingAuth
-                    ? 'যাচাই হচ্ছে...'
-                    : adminStatus.needsSetup
-                    ? 'সেটআপ ও লগইন'
-                    : 'লগইন করুন'}
-                </button>
+                {!(
+                  adminAuthConfigured &&
+                  adminStatus.backendAvailable === false &&
+                  !showPasswordFallbackForm
+                ) && (
+                  <button type="submit" className="btn-submit" disabled={isSubmittingAuth}>
+                    {isSubmittingAuth
+                      ? 'যাচাই হচ্ছে...'
+                      : adminStatus.needsSetup
+                      ? 'সেটআপ ও লগইন'
+                      : 'লগইন করুন'}
+                  </button>
+                )}
               </div>
             </form>
           </div>

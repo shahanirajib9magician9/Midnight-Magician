@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   User,
@@ -156,9 +158,58 @@ cloudAdminGoogleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-export async function signInCloudAdminWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(adminAuth, cloudAdminGoogleProvider);
-  return result.user;
+function isInIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isStandalonePWA(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
+      return true;
+    }
+    return Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  } catch {
+    return false;
+  }
+}
+
+const POPUP_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported',
+  'auth/internal-error',
+]);
+
+export async function signInCloudAdminWithGoogle(): Promise<
+  { status: 'signed_in'; user: User } | { status: 'redirecting' }
+> {
+  const canRedirect = !isInIframe();
+  try {
+    const result = await signInWithPopup(adminAuth, cloudAdminGoogleProvider);
+    return { status: 'signed_in', user: result.user };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (canRedirect && (POPUP_FALLBACK_CODES.has(code) || (isStandalonePWA() && code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request' && code !== 'auth/unauthorized-domain' && code !== 'auth/network-request-failed'))) {
+      await signInWithRedirect(adminAuth, cloudAdminGoogleProvider);
+      return { status: 'redirecting' };
+    }
+    throw err;
+  }
+}
+
+export async function resolveCloudAdminRedirectResult(): Promise<User | null> {
+  if (!adminAuthConfigured || isInIframe()) return null;
+  try {
+    const result = await getRedirectResult(adminAuth);
+    return result?.user || null;
+  } catch {
+    return null;
+  }
 }
 
 export enum OperationType {
