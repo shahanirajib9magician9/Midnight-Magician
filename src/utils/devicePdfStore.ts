@@ -105,6 +105,75 @@ export async function listDevicePdfs(): Promise<DevicePdfRecord[]> {
   });
 }
 
+/**
+ * Reads only lightweight PDF metadata (no PDF Blobs retained in memory).
+ */
+export async function listDevicePdfMetas(): Promise<Omit<DevicePdfMeta, 'blobUrl'>[]> {
+  const db = await openDevicePdfDb();
+  return new Promise((resolve, reject) => {
+    const metas: Omit<DevicePdfMeta, 'blobUrl'>[] = [];
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const rec = cursor.value as DevicePdfRecord;
+      if (rec && rec.id) {
+        metas.push({
+          id: rec.id,
+          name: rec.name,
+          author: rec.author || '',
+          folder: rec.folder || 'ম্যাজিক বই',
+          description: rec.description || '',
+          mimeType: rec.mimeType || 'application/pdf',
+          size: rec.size || rec.blob?.size || 0,
+          coverDataUrl: rec.coverDataUrl || '',
+          createdAt: rec.createdAt || Date.now(),
+        });
+      }
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error || new Error('Failed to load device PDF list.'));
+    tx.oncomplete = () => {
+      db.close();
+      metas.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      resolve(metas);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to load device PDF list.'));
+    };
+  });
+}
+
+/**
+ * Loads only a single PDF Blob on demand when the user opens or downloads it.
+ */
+export async function getDevicePdfBlob(id: string): Promise<Blob | null> {
+  if (!id) return null;
+  const db = await openDevicePdfDb();
+  return new Promise((resolve, reject) => {
+    let foundBlob: Blob | null = null;
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const rec = request.result as DevicePdfRecord | undefined;
+      foundBlob = rec?.blob || null;
+    };
+    request.onerror = () => reject(request.error || new Error('Failed to read device PDF.'));
+    tx.oncomplete = () => {
+      db.close();
+      resolve(foundBlob);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to read device PDF.'));
+    };
+  });
+}
+
 export async function saveDevicePdf(record: DevicePdfRecord): Promise<void> {
   const db = await openDevicePdfDb();
   await new Promise<void>((resolve, reject) => {

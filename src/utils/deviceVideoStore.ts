@@ -182,6 +182,74 @@ export async function listDeviceVideos(): Promise<DeviceVideoRecord[]> {
   });
 }
 
+/**
+ * Reads only lightweight video metadata (no video Blobs retained in memory).
+ */
+export async function listDeviceVideoMetas(): Promise<Omit<DeviceVideoMeta, 'blobUrl'>[]> {
+  const db = await openDeviceVideoDb();
+  return new Promise((resolve, reject) => {
+    const metas: Omit<DeviceVideoMeta, 'blobUrl'>[] = [];
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const rec = cursor.value as DeviceVideoRecord;
+      if (rec && rec.id) {
+        metas.push({
+          id: rec.id,
+          name: rec.name,
+          folder: rec.folder || 'সাধারণ',
+          description: rec.description || '',
+          mimeType: rec.mimeType || rec.blob?.type || 'video/mp4',
+          size: rec.size || rec.blob?.size || 0,
+          thumbnailDataUrl: rec.thumbnailDataUrl || '',
+          createdAt: rec.createdAt || Date.now(),
+        });
+      }
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error || new Error('Failed to load device video list.'));
+    tx.oncomplete = () => {
+      db.close();
+      metas.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      resolve(metas);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to load device video list.'));
+    };
+  });
+}
+
+/**
+ * Loads only a single video Blob on demand when the user plays it.
+ */
+export async function getDeviceVideoBlob(id: string): Promise<Blob | null> {
+  if (!id) return null;
+  const db = await openDeviceVideoDb();
+  return new Promise((resolve, reject) => {
+    let foundBlob: Blob | null = null;
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const rec = request.result as DeviceVideoRecord | undefined;
+      foundBlob = rec?.blob || null;
+    };
+    request.onerror = () => reject(request.error || new Error('Failed to read device video.'));
+    tx.oncomplete = () => {
+      db.close();
+      resolve(foundBlob);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Failed to read device video.'));
+    };
+  });
+}
+
 export async function saveDeviceVideo(record: DeviceVideoRecord): Promise<void> {
   const db = await openDeviceVideoDb();
   await new Promise<void>((resolve, reject) => {

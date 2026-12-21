@@ -68,8 +68,9 @@ import {
   deleteDeviceVideo,
   extractFolderNameFromFile,
   formatFileSize,
+  getDeviceVideoBlob,
   isSupportedVideoFile,
-  listDeviceVideos,
+  listDeviceVideoMetas,
   saveDeviceVideo,
   saveDeviceVideosBatch,
   stripFileExtension,
@@ -79,8 +80,9 @@ import {
   DevicePdfMeta,
   DevicePdfRecord,
   deleteDevicePdf,
+  getDevicePdfBlob,
   isSupportedPdfFile,
-  listDevicePdfs,
+  listDevicePdfMetas,
   parsePdfTitleAndAuthor,
   saveDevicePdf,
   saveDevicePdfsBatch,
@@ -678,10 +680,12 @@ export const RajTutorial: React.FC = () => {
   const deviceFileInputRef = useRef<HTMLInputElement | null>(null);
   const deviceFolderInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Device-local videos (stored strictly in IndexedDB on this device, visible only to logged-in admin)
+  // Device-local videos (only lightweight metadata kept in memory; active video blob loaded on demand)
   const [deviceVideos, setDeviceVideos] = useState<DeviceVideoMeta[]>([]);
   const [activeDeviceVideoId, setActiveDeviceVideoId] = useState<string | null>(null);
-  const deviceObjectUrlsRef = useRef<Map<string, string>>(new Map());
+  const [activeDeviceVideoUrl, setActiveDeviceVideoUrl] = useState('');
+  const [activeDeviceVideoLoading, setActiveDeviceVideoLoading] = useState(false);
+  const activeDeviceVideoUrlRef = useRef<string | null>(null);
 
   // Edit Video Modal
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -775,11 +779,13 @@ export const RajTutorial: React.FC = () => {
   const devicePdfFileInputRef = useRef<HTMLInputElement | null>(null);
   const devicePdfFolderInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Device-local PDFs (stored strictly in IndexedDB on this device, visible only to logged-in admin)
+  // Device-local PDFs (only lightweight metadata kept in memory; active PDF blob loaded on demand)
   const [devicePdfs, setDevicePdfs] = useState<DevicePdfMeta[]>([]);
   const [activeDevicePdfId, setActiveDevicePdfId] = useState<string | null>(null);
-  const devicePdfObjectUrlsRef = useRef<Map<string, string>>(new Map());
-  const devicePdfBlobsRef = useRef<Map<string, Blob>>(new Map());
+  const [activeDevicePdfBlob, setActiveDevicePdfBlob] = useState<Blob | null>(null);
+  const [activeDevicePdfUrl, setActiveDevicePdfUrl] = useState('');
+  const [activeDevicePdfLoading, setActiveDevicePdfLoading] = useState(false);
+  const activeDevicePdfUrlRef = useRef<string | null>(null);
 
   const [isEditBookModalOpen, setIsEditBookModalOpen] = useState(false);
   const [editBookId, setEditBookId] = useState<string | null>(null);
@@ -2803,19 +2809,20 @@ export const RajTutorial: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
 
-    const revokeAllDeviceUrls = () => {
-      deviceObjectUrlsRef.current.forEach((url) => {
+    const revokeActiveDeviceVideoUrl = () => {
+      if (activeDeviceVideoUrlRef.current) {
         try {
-          URL.revokeObjectURL(url);
+          URL.revokeObjectURL(activeDeviceVideoUrlRef.current);
         } catch {
           // ignore
         }
-      });
-      deviceObjectUrlsRef.current.clear();
+        activeDeviceVideoUrlRef.current = null;
+      }
+      setActiveDeviceVideoUrl('');
     };
 
     if (!effectiveAdminPrivilege) {
-      revokeAllDeviceUrls();
+      revokeActiveDeviceVideoUrl();
       setDeviceVideos([]);
       setActiveDeviceVideoId(null);
       return;
@@ -2823,24 +2830,12 @@ export const RajTutorial: React.FC = () => {
 
     (async () => {
       try {
-        const records = await listDeviceVideos();
+        const metasRaw = await listDeviceVideoMetas();
         if (cancelled) return;
-        revokeAllDeviceUrls();
-        const metas: DeviceVideoMeta[] = records.map((rec) => {
-          const blobUrl = URL.createObjectURL(rec.blob);
-          deviceObjectUrlsRef.current.set(rec.id, blobUrl);
-          return {
-            id: rec.id,
-            name: rec.name,
-            folder: rec.folder || 'সাধারণ',
-            description: rec.description || '',
-            mimeType: rec.mimeType || rec.blob.type || 'video/mp4',
-            size: rec.size || rec.blob.size || 0,
-            thumbnailDataUrl: rec.thumbnailDataUrl || '',
-            createdAt: rec.createdAt || Date.now(),
-            blobUrl,
-          };
-        });
+        const metas: DeviceVideoMeta[] = metasRaw.map((m) => ({
+          ...m,
+          blobUrl: '',
+        }));
         setDeviceVideos(metas);
       } catch {
         if (!cancelled) {
@@ -2854,16 +2849,64 @@ export const RajTutorial: React.FC = () => {
     };
   }, [effectiveAdminPrivilege]);
 
+  // Load ONLY the single currently selected device video Blob into memory on demand
   useEffect(() => {
-    return () => {
-      deviceObjectUrlsRef.current.forEach((url) => {
+    let cancelled = false;
+    const revokePrevious = () => {
+      if (activeDeviceVideoUrlRef.current) {
         try {
-          URL.revokeObjectURL(url);
+          URL.revokeObjectURL(activeDeviceVideoUrlRef.current);
         } catch {
           // ignore
         }
-      });
-      deviceObjectUrlsRef.current.clear();
+        activeDeviceVideoUrlRef.current = null;
+      }
+    };
+
+    if (!effectiveAdminPrivilege || !activeDeviceVideoId) {
+      revokePrevious();
+      setActiveDeviceVideoUrl('');
+      setActiveDeviceVideoLoading(false);
+      return;
+    }
+
+    revokePrevious();
+    setActiveDeviceVideoUrl('');
+    setActiveDeviceVideoLoading(true);
+
+    (async () => {
+      try {
+        const blob = await getDeviceVideoBlob(activeDeviceVideoId);
+        if (cancelled) return;
+        if (!blob) {
+          setActiveDeviceVideoUrl('');
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        activeDeviceVideoUrlRef.current = blobUrl;
+        setActiveDeviceVideoUrl(blobUrl);
+      } catch {
+        if (!cancelled) setActiveDeviceVideoUrl('');
+      } finally {
+        if (!cancelled) setActiveDeviceVideoLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveAdminPrivilege, activeDeviceVideoId]);
+
+  useEffect(() => {
+    return () => {
+      if (activeDeviceVideoUrlRef.current) {
+        try {
+          URL.revokeObjectURL(activeDeviceVideoUrlRef.current);
+        } catch {
+          // ignore
+        }
+        activeDeviceVideoUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -2873,7 +2916,7 @@ export const RajTutorial: React.FC = () => {
       id: dv.id,
       name: dv.name,
       youtubeId: dv.id,
-      videoUrl: dv.blobUrl,
+      videoUrl: dv.id === activeDeviceVideoId ? activeDeviceVideoUrl : '',
       platform: 'device',
       folder: dv.folder || 'সাধারণ',
       description: dv.description || '',
@@ -2883,7 +2926,7 @@ export const RajTutorial: React.FC = () => {
       deviceSize: dv.size,
       thumbnailDataUrl: dv.thumbnailDataUrl,
     }));
-  }, [effectiveAdminPrivilege, deviceVideos]);
+  }, [effectiveAdminPrivilege, deviceVideos, activeDeviceVideoId, activeDeviceVideoUrl]);
 
   // Folder names lists
   const allVideoFolders = useMemo(() => {
@@ -2917,15 +2960,16 @@ export const RajTutorial: React.FC = () => {
     let cancelled = false;
 
     const revokeAllDevicePdfUrls = () => {
-      devicePdfObjectUrlsRef.current.forEach((url) => {
+      if (activeDevicePdfUrlRef.current) {
         try {
-          URL.revokeObjectURL(url);
+          URL.revokeObjectURL(activeDevicePdfUrlRef.current);
         } catch {
           // ignore
         }
-      });
-      devicePdfObjectUrlsRef.current.clear();
-      devicePdfBlobsRef.current.clear();
+        activeDevicePdfUrlRef.current = null;
+      }
+      setActiveDevicePdfBlob(null);
+      setActiveDevicePdfUrl('');
     };
 
     if (!effectiveAdminPrivilege) {
@@ -2937,39 +2981,13 @@ export const RajTutorial: React.FC = () => {
 
     (async () => {
       try {
-        const records = await listDevicePdfs();
+        const metasRaw = await listDevicePdfMetas();
         if (cancelled) return;
-        revokeAllDevicePdfUrls();
-        const metas: DevicePdfMeta[] = records.map((rec) => {
-          const blobUrl = URL.createObjectURL(rec.blob);
-          devicePdfObjectUrlsRef.current.set(rec.id, blobUrl);
-          devicePdfBlobsRef.current.set(rec.id, rec.blob);
-          return {
-            id: rec.id,
-            name: rec.name,
-            author: rec.author || '',
-            folder: rec.folder || 'ম্যাজিক বই',
-            description: rec.description || '',
-            mimeType: rec.mimeType || 'application/pdf',
-            size: rec.size || rec.blob.size || 0,
-            coverDataUrl: rec.coverDataUrl || '',
-            createdAt: rec.createdAt || Date.now(),
-            blobUrl,
-          };
-        });
+        const metas: DevicePdfMeta[] = metasRaw.map((m) => ({
+          ...m,
+          blobUrl: '',
+        }));
         setDevicePdfs(metas);
-
-        // Lazily backfill real page-1 cover thumbnails for any existing stored device PDFs missing a cover
-        const missingCovers = records.filter((rec) => !rec.coverDataUrl);
-        for (const rec of missingCovers) {
-          if (cancelled) break;
-          const coverDataUrl = await renderPdfCoverDataUrl(rec.blob);
-          if (cancelled || !coverDataUrl) continue;
-          await updateDevicePdfCover(rec.id, coverDataUrl).catch(() => {});
-          setDevicePdfs((prev) =>
-            prev.map((dp) => (dp.id === rec.id ? { ...dp, coverDataUrl } : dp))
-          );
-        }
       } catch {
         if (!cancelled) {
           setDevicePdfs([]);
@@ -2982,17 +3000,106 @@ export const RajTutorial: React.FC = () => {
     };
   }, [effectiveAdminPrivilege]);
 
+  // Load ONLY the single currently selected device PDF Blob into memory while viewing the Books tab
   useEffect(() => {
-    return () => {
-      devicePdfObjectUrlsRef.current.forEach((url) => {
+    let cancelled = false;
+    const revokePrevious = () => {
+      if (activeDevicePdfUrlRef.current) {
         try {
-          URL.revokeObjectURL(url);
+          URL.revokeObjectURL(activeDevicePdfUrlRef.current);
         } catch {
           // ignore
         }
-      });
-      devicePdfObjectUrlsRef.current.clear();
-      devicePdfBlobsRef.current.clear();
+        activeDevicePdfUrlRef.current = null;
+      }
+    };
+
+    if (!effectiveAdminPrivilege || !activeDevicePdfId || activeTab !== 'books') {
+      revokePrevious();
+      setActiveDevicePdfBlob(null);
+      setActiveDevicePdfUrl('');
+      setActiveDevicePdfLoading(false);
+      return;
+    }
+
+    revokePrevious();
+    setActiveDevicePdfBlob(null);
+    setActiveDevicePdfUrl('');
+    setActiveDevicePdfLoading(true);
+
+    (async () => {
+      try {
+        const blob = await getDevicePdfBlob(activeDevicePdfId);
+        if (cancelled) return;
+        if (!blob) {
+          setActiveDevicePdfBlob(null);
+          setActiveDevicePdfUrl('');
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        activeDevicePdfUrlRef.current = blobUrl;
+        setActiveDevicePdfBlob(blob);
+        setActiveDevicePdfUrl(blobUrl);
+      } catch {
+        if (!cancelled) {
+          setActiveDevicePdfBlob(null);
+          setActiveDevicePdfUrl('');
+        }
+      } finally {
+        if (!cancelled) setActiveDevicePdfLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveAdminPrivilege, activeDevicePdfId, activeTab]);
+
+  // Lazily backfill missing PDF covers ONLY when the Books tab is open, one blob at a time
+  const backfillingPdfCoverIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!effectiveAdminPrivilege || activeTab !== 'books') return;
+    const missing = devicePdfs.filter(
+      (dp) => !dp.coverDataUrl && !backfillingPdfCoverIdsRef.current.has(dp.id)
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const item of missing) {
+        if (cancelled) break;
+        backfillingPdfCoverIdsRef.current.add(item.id);
+        try {
+          const blob = await getDevicePdfBlob(item.id);
+          if (cancelled || !blob) continue;
+          const coverDataUrl = await renderPdfCoverDataUrl(blob);
+          if (cancelled || !coverDataUrl) continue;
+          await updateDevicePdfCover(item.id, coverDataUrl).catch(() => {});
+          setDevicePdfs((prev) =>
+            prev.map((dp) => (dp.id === item.id ? { ...dp, coverDataUrl } : dp))
+          );
+        } catch {
+          // ignore individual cover errors
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveAdminPrivilege, activeTab, devicePdfs]);
+
+  useEffect(() => {
+    return () => {
+      if (activeDevicePdfUrlRef.current) {
+        try {
+          URL.revokeObjectURL(activeDevicePdfUrlRef.current);
+        } catch {
+          // ignore
+        }
+        activeDevicePdfUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -3182,21 +3289,17 @@ export const RajTutorial: React.FC = () => {
 
       await saveDeviceVideosBatch(records);
 
-      const newMetas: DeviceVideoMeta[] = records.map((rec) => {
-        const blobUrl = URL.createObjectURL(rec.blob);
-        deviceObjectUrlsRef.current.set(rec.id, blobUrl);
-        return {
-          id: rec.id,
-          name: rec.name,
-          folder: rec.folder,
-          description: rec.description || '',
-          mimeType: rec.mimeType,
-          size: rec.size,
-          thumbnailDataUrl: rec.thumbnailDataUrl || '',
-          createdAt: rec.createdAt,
-          blobUrl,
-        };
-      });
+      const newMetas: DeviceVideoMeta[] = records.map((rec) => ({
+        id: rec.id,
+        name: rec.name,
+        folder: rec.folder,
+        description: rec.description || '',
+        mimeType: rec.mimeType,
+        size: rec.size,
+        thumbnailDataUrl: rec.thumbnailDataUrl || '',
+        createdAt: rec.createdAt,
+        blobUrl: '',
+      }));
 
       setDeviceVideos((prev) => [...newMetas, ...prev]);
 
@@ -3543,15 +3646,6 @@ export const RajTutorial: React.FC = () => {
     try {
       if (item.isDeviceVideo) {
         await deleteDeviceVideo(item.id);
-        const existingUrl = deviceObjectUrlsRef.current.get(item.id);
-        if (existingUrl) {
-          try {
-            URL.revokeObjectURL(existingUrl);
-          } catch {
-            // ignore
-          }
-          deviceObjectUrlsRef.current.delete(item.id);
-        }
         setDeviceVideos((prev) => prev.filter((dv) => dv.id !== item.id));
         if (activeDeviceVideoId === item.id) {
           setActiveDeviceVideoId(null);
@@ -3768,8 +3862,6 @@ export const RajTutorial: React.FC = () => {
             createdAt,
             blob: deviceVideoFile,
           });
-          const blobUrl = URL.createObjectURL(deviceVideoFile);
-          deviceObjectUrlsRef.current.set(id, blobUrl);
           const meta: DeviceVideoMeta = {
             id,
             name,
@@ -3779,7 +3871,7 @@ export const RajTutorial: React.FC = () => {
             size: deviceVideoFile.size,
             thumbnailDataUrl,
             createdAt,
-            blobUrl,
+            blobUrl: '',
           };
           setDeviceVideos((prev) => [meta, ...prev]);
           setActiveDeviceVideoId(id);
@@ -4075,23 +4167,18 @@ export const RajTutorial: React.FC = () => {
 
       await saveDevicePdfsBatch(records);
 
-      const newMetas: DevicePdfMeta[] = records.map((rec) => {
-        const blobUrl = URL.createObjectURL(rec.blob);
-        devicePdfObjectUrlsRef.current.set(rec.id, blobUrl);
-        devicePdfBlobsRef.current.set(rec.id, rec.blob);
-        return {
-          id: rec.id,
-          name: rec.name,
-          author: rec.author || '',
-          folder: rec.folder,
-          description: rec.description || '',
-          mimeType: rec.mimeType,
-          size: rec.size,
-          coverDataUrl: rec.coverDataUrl || '',
-          createdAt: rec.createdAt,
-          blobUrl,
-        };
-      });
+      const newMetas: DevicePdfMeta[] = records.map((rec) => ({
+        id: rec.id,
+        name: rec.name,
+        author: rec.author || '',
+        folder: rec.folder,
+        description: rec.description || '',
+        mimeType: rec.mimeType,
+        size: rec.size,
+        coverDataUrl: rec.coverDataUrl || '',
+        createdAt: rec.createdAt,
+        blobUrl: '',
+      }));
 
       setDevicePdfs((prev) => [...newMetas, ...prev]);
 
@@ -4185,9 +4272,6 @@ export const RajTutorial: React.FC = () => {
           createdAt,
           blob: devicePdfFile,
         });
-        const blobUrl = URL.createObjectURL(devicePdfFile);
-        devicePdfObjectUrlsRef.current.set(id, blobUrl);
-        devicePdfBlobsRef.current.set(id, devicePdfFile);
         const meta: DevicePdfMeta = {
           id,
           name,
@@ -4198,7 +4282,7 @@ export const RajTutorial: React.FC = () => {
           size: devicePdfFile.size,
           coverDataUrl,
           createdAt,
-          blobUrl,
+          blobUrl: '',
         };
         setDevicePdfs((prev) => [meta, ...prev]);
         setActiveDevicePdfId(id);
@@ -4361,16 +4445,6 @@ export const RajTutorial: React.FC = () => {
         try {
           if (book.isDevicePdf) {
             await deleteDevicePdf(book.id);
-            const existingUrl = devicePdfObjectUrlsRef.current.get(book.id);
-            if (existingUrl) {
-              try {
-                URL.revokeObjectURL(existingUrl);
-              } catch {
-                // ignore
-              }
-              devicePdfObjectUrlsRef.current.delete(book.id);
-            }
-            devicePdfBlobsRef.current.delete(book.id);
             setDevicePdfs((prev) => prev.filter((dp) => dp.id !== book.id));
             if (activeDevicePdfId === book.id) {
               setActiveDevicePdfId(null);
@@ -5133,14 +5207,22 @@ export const RajTutorial: React.FC = () => {
                         </div>
                       </div>
                     ) : isLocalDeviceVideo ? (
-                      <video
-                        key={currentTrack.id}
-                        src={currentTrack.videoUrl}
-                        controls
-                        playsInline
-                        autoPlay={isPlaying}
-                        className="w-full h-full object-contain bg-black rounded-lg"
-                      />
+                      activeDeviceVideoLoading || !currentTrack.videoUrl ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-black text-emerald-300 text-xs gap-2 rounded-lg">
+                          <i className="fa-solid fa-spinner fa-spin text-xl"></i>
+                          <span>ভিডিও লোড হচ্ছে...</span>
+                        </div>
+                      ) : (
+                        <video
+                          key={currentTrack.id}
+                          src={currentTrack.videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          autoPlay={isPlaying}
+                          className="w-full h-full object-contain bg-black rounded-lg"
+                        />
+                      )
                     ) : embedData.platform === 'direct' ? (
                       <video
                         src={embedData.embedUrl}
@@ -5769,12 +5851,19 @@ export const RajTutorial: React.FC = () => {
                     }`}
                   >
                     {currentBook.isDevicePdf ? (
-                      <DevicePdfCanvasViewer
-                        key={`top-device-${currentBook.id}`}
-                        blob={devicePdfBlobsRef.current.get(currentBook.id) || null}
-                        fallbackUrl={currentBook.url}
-                        title={currentBook.name}
-                      />
+                      activeDevicePdfLoading || (!activeDevicePdfBlob && !activeDevicePdfUrl) ? (
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-[#111320] text-emerald-300 text-xs gap-2">
+                          <i className="fa-solid fa-spinner fa-spin text-xl"></i>
+                          <span>PDF লোড হচ্ছে...</span>
+                        </div>
+                      ) : (
+                        <DevicePdfCanvasViewer
+                          key={`top-device-${currentBook.id}`}
+                          blob={activeDevicePdfBlob}
+                          fallbackUrl={activeDevicePdfUrl || undefined}
+                          title={currentBook.name}
+                        />
+                      )
                     ) : (
                       <iframe
                         key={`top-${bookViewerMode}-${currentBook.id}`}
@@ -5875,7 +5964,11 @@ export const RajTutorial: React.FC = () => {
                     )}
 
                     <a
-                      href={currentBook.isDevicePdf ? currentBook.url : getDownloadPdfUrl(currentBook.url)}
+                      href={
+                        currentBook.isDevicePdf
+                          ? activeDevicePdfUrl || undefined
+                          : getDownloadPdfUrl(currentBook.url)
+                      }
                       target={currentBook.isDevicePdf ? undefined : '_blank'}
                       rel={currentBook.isDevicePdf ? undefined : 'noopener noreferrer'}
                       download={currentBook.isDevicePdf ? `${currentBook.name}.pdf` : true}
@@ -7805,7 +7898,11 @@ export const RajTutorial: React.FC = () => {
                 </a>
               )}
               <a
-                href={currentBook.isDevicePdf ? currentBook.url : getDownloadPdfUrl(currentBook.url)}
+                href={
+                  currentBook.isDevicePdf
+                    ? activeDevicePdfUrl || undefined
+                    : getDownloadPdfUrl(currentBook.url)
+                }
                 target={currentBook.isDevicePdf ? undefined : '_blank'}
                 rel={currentBook.isDevicePdf ? undefined : 'noopener noreferrer'}
                 download={currentBook.isDevicePdf ? `${currentBook.name}.pdf` : true}
@@ -7849,13 +7946,20 @@ export const RajTutorial: React.FC = () => {
             style={{ width: '92%', height: '88%' }}
           >
             {currentBook.isDevicePdf ? (
-              <DevicePdfCanvasViewer
-                key={`full-device-${currentBook.id}`}
-                blob={devicePdfBlobsRef.current.get(currentBook.id) || null}
-                fallbackUrl={currentBook.url}
-                title={currentBook.name}
-                fullscreen
-              />
+              activeDevicePdfLoading || (!activeDevicePdfBlob && !activeDevicePdfUrl) ? (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-[#111320] text-emerald-300 text-xs gap-2">
+                  <i className="fa-solid fa-spinner fa-spin text-xl"></i>
+                  <span>PDF লোড হচ্ছে...</span>
+                </div>
+              ) : (
+                <DevicePdfCanvasViewer
+                  key={`full-device-${currentBook.id}`}
+                  blob={activeDevicePdfBlob}
+                  fallbackUrl={activeDevicePdfUrl || undefined}
+                  title={currentBook.name}
+                  fullscreen
+                />
+              )
             ) : (
               <iframe
                 key={`full-${bookViewerMode}-${currentBook.id}`}
