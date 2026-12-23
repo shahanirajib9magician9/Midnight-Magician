@@ -7,6 +7,10 @@ import {
   fetchFacebookThumbnail,
   FacebookThumbnailError,
 } from './server/facebookThumbnail.ts';
+import {
+  fetchProxiedSpreadsheet,
+  SpreadsheetProxyError,
+} from './server/spreadsheetProxy.ts';
 import type { CatalogCollectionName, CatalogItemRecord } from './server/adminAuthStore.ts';
 import {
   checkAuthRateLimit,
@@ -125,6 +129,31 @@ async function startServer() {
         return;
       }
       res.status(502).json({ error: 'Facebook থাম্বনেইল লোড করা যায়নি' });
+    }
+  });
+
+  app.get('/api/spreadsheet-proxy', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!rawUrl.trim()) {
+      res.status(400).json({ error: 'Excel বা Google Sheets লিংক প্রদান করুন।' });
+      return;
+    }
+
+    try {
+      const { buffer, contentType, format } = await fetchProxiedSpreadsheet(rawUrl);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('X-Spreadsheet-Format', format);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      res.status(200).send(buffer);
+    } catch (err) {
+      if (err instanceof SpreadsheetProxyError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(502).json({ error: 'Excel ফাইল লোড করতে সমস্যা হয়েছে।' });
     }
   });
 

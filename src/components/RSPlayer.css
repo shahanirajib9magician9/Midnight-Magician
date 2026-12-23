@@ -413,6 +413,16 @@
   color: #ffffff;
 }
 
+#folderSelect {
+  font-size: 16px;
+  font-weight: 700;
+  padding: 10px 14px;
+}
+
+#folderSelect option {
+  font-size: 16px;
+}
+
 /* ==================== PLAYLIST ==================== */
 .playlist-container {
   max-height: 230px;
@@ -475,6 +485,14 @@
   margin-top: 6px;
 }
 
+#playlist .category-heading {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+  padding: 8px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
 .playlist-item {
   display: flex;
   align-items: center;
@@ -510,18 +528,18 @@
 .track-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   overflow: hidden;
   flex: 1;
-  font-size: 15px;
+  font-size: 19px;
   font-weight: 600;
   line-height: 1.35;
 }
 
 @media (max-width: 640px) {
   .track-left {
-    font-size: 14px;
-    gap: 10px;
+    font-size: 16px;
+    gap: 12px;
   }
 }
 

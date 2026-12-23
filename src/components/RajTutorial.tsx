@@ -93,6 +93,10 @@ import { renderPdfCoverDataUrl } from '../utils/pdfRenderer';
 import { DevicePdfCanvasViewer } from './DevicePdfCanvasViewer';
 import { DeviceBatchImportModal } from './DeviceBatchImportModal';
 import { DeviceImportKind, StagedDeviceItem } from '../utils/deviceArchiveHelper';
+import {
+  ExcelVideoImportModal,
+  type ExcelVideoImportItem,
+} from './ExcelVideoImportModal';
 
 export interface TutorialVideo {
   id: string; // doc ID or youtubeId
@@ -107,6 +111,7 @@ export interface TutorialVideo {
   deviceMimeType?: string;
   deviceSize?: number;
   thumbnailDataUrl?: string;
+  hiddenForUsers?: boolean;
 }
 
 export interface FolderItem {
@@ -411,7 +416,7 @@ const YoutubePlaylistThumb: React.FC<{
 
   return (
     <div
-      className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+      className={`w-28 h-[63px] sm:w-40 sm:h-[90px] rounded-xl overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
         isActive ? 'border-white/80 shadow-sm' : 'border-white/15'
       }`}
     >
@@ -460,7 +465,7 @@ const FacebookPlaylistThumb: React.FC<{
 
   return (
     <div
-      className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+      className={`w-28 h-[63px] sm:w-40 sm:h-[90px] rounded-xl overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
         isActive ? 'border-white/80 shadow-sm' : 'border-blue-500/35'
       }`}
     >
@@ -677,6 +682,8 @@ export const RajTutorial: React.FC = () => {
     folderName: string;
   } | null>(null);
   const [batchImportModalKind, setBatchImportModalKind] = useState<DeviceImportKind | null>(null);
+  const [isExcelVideoModalOpen, setIsExcelVideoModalOpen] = useState(false);
+  const [excelImportInitialFolder, setExcelImportInitialFolder] = useState('');
   const deviceFileInputRef = useRef<HTMLInputElement | null>(null);
   const deviceFolderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -2290,6 +2297,7 @@ export const RajTutorial: React.FC = () => {
             folder: data.folder || 'সাধারণ',
             description: data.description || '',
             createdAt: data.createdAt || '',
+            hiddenForUsers: Boolean(data.hiddenForUsers),
           });
         });
 
@@ -2320,6 +2328,7 @@ export const RajTutorial: React.FC = () => {
                   folder: data.folder || 'সাধারণ',
                   description: data.description || '',
                   createdAt: data.createdAt || '',
+                  hiddenForUsers: Boolean(data.hiddenForUsers),
                 });
               });
               if (legacyList.length > 0) {
@@ -2636,6 +2645,7 @@ export const RajTutorial: React.FC = () => {
                 folder: (v.folder || 'সাধারণ').slice(0, 100),
                 description: (v.description || '').slice(0, 2000),
                 createdAt: (v.createdAt || '').slice(0, 100),
+                hiddenForUsers: Boolean(v.hiddenForUsers),
               },
               { merge: true }
             );
@@ -2952,7 +2962,9 @@ export const RajTutorial: React.FC = () => {
 
   const visibleVideos = useMemo(() => {
     if (effectiveAdminPrivilege) return [...deviceVideoTracks, ...videos];
-    return videos.filter((v) => !hiddenFolderNamesSet.has(v.folder || 'সাধারণ'));
+    return videos.filter(
+      (v) => !v.hiddenForUsers && !hiddenFolderNamesSet.has(v.folder || 'সাধারণ')
+    );
   }, [videos, effectiveAdminPrivilege, hiddenFolderNamesSet, deviceVideoTracks]);
 
   // Load device-local PDFs ONLY when admin is logged in on this device; clear & revoke immediately otherwise
@@ -3167,7 +3179,11 @@ export const RajTutorial: React.FC = () => {
       if (foundDevice) return foundDevice;
     }
     const candidate = videos[currentIndex] || null;
-    if (!effectiveAdminPrivilege && candidate && hiddenFolderNamesSet.has(candidate.folder || 'সাধারণ')) {
+    if (
+      !effectiveAdminPrivilege &&
+      candidate &&
+      (candidate.hiddenForUsers || hiddenFolderNamesSet.has(candidate.folder || 'সাধারণ'))
+    ) {
       return visibleVideos[0] || null;
     }
     return candidate;
@@ -3747,6 +3763,32 @@ export const RajTutorial: React.FC = () => {
     }
   };
 
+  const handleToggleTrackVisibility = async (track: TutorialVideo) => {
+    if (!effectiveAdminPrivilege || track.isDeviceVideo) return;
+    const nextHidden = !Boolean(track.hiddenForUsers);
+    const nextVideos = videos.map((v) =>
+      v.id === track.id ? { ...v, hiddenForUsers: nextHidden } : v
+    );
+    try {
+      await syncCatalogCollection('videos', nextVideos, 'raj_tutorial_videos');
+      if (adminAuth.currentUser) {
+        await setDoc(
+          doc(db, 'videos', track.id),
+          { hiddenForUsers: nextHidden },
+          { merge: true }
+        ).catch(() => {});
+      }
+      setVideos(nextVideos);
+      showToast(
+        nextHidden
+          ? `"${track.name}" ভিডিওটি দর্শকদের জন্য হাইড করা হয়েছে।`
+          : `"${track.name}" ভিডিওটি সবার জন্য শো করা হয়েছে।`
+      );
+    } catch {
+      showToast('ভিডিওর অবস্থা পরিবর্তন করা যায়নি।');
+    }
+  };
+
   const handleSaveEditFolder = async () => {
     if (!hasAdminPrivilege || !editingFolderId) return;
     const name = editFolderName.trim();
@@ -4006,6 +4048,118 @@ export const RajTutorial: React.FC = () => {
     } catch {
       showToast('ভিডিও সেভ করতে সমস্যা হয়েছে! অনুগ্রহ করে আবার চেষ্টা করুন।');
     }
+  };
+
+  const existingVideoKeysByFolder = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const v of videos) {
+      const f = (v.folder || 'সাধারণ').trim();
+      let set = map.get(f);
+      if (!set) {
+        set = new Set<string>();
+        map.set(f, set);
+      }
+      if (v.youtubeId) set.add(v.youtubeId.trim());
+      if (v.videoUrl) set.add(v.videoUrl.trim());
+      if (v.id) set.add(v.id.trim());
+    }
+    return map;
+  }, [videos]);
+
+  const handleImportExcelVideos = async ({
+    folder,
+    isNewFolder,
+    items,
+  }: {
+    folder: string;
+    isNewFolder: boolean;
+    items: ExcelVideoImportItem[];
+  }) => {
+    if (!effectiveAdminPrivilege || items.length === 0) return;
+    const cleanFolder = folder.trim() || 'সাধারণ';
+
+    // Create new folder if requested or missing
+    const folderExists =
+      folders.some((f) => f.name === cleanFolder) ||
+      allVideoFolders.includes(cleanFolder);
+    if (isNewFolder || !folderExists) {
+      const safeFolderId =
+        cleanFolder.replace(/[^a-zA-Z0-9_\u0980-\u09FF-]/g, '_') ||
+        `fld_${Date.now().toString(36)}`;
+      const nextFolders = [
+        ...folders.filter((f) => f.name !== cleanFolder),
+        { id: safeFolderId, name: cleanFolder, description: '' },
+      ];
+      await syncCatalogCollection('folders', nextFolders, 'raj_tutorial_folders_v2');
+      if (adminAuth.currentUser) {
+        await setDoc(doc(db, 'folders', safeFolderId), {
+          name: cleanFolder,
+          description: '',
+        }).catch(() => {});
+      }
+      setFolders(nextFolders);
+    }
+
+    const usedIds = new Set(videos.map((v) => v.id));
+    const newItems: TutorialVideo[] = [];
+    const nowMs = Date.now();
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const raw = items[idx];
+      const safeUrl = raw.url.trim().slice(0, 2000);
+      if (!safeUrl) continue;
+      const platform = raw.platform;
+      const ytId = platform === 'youtube' ? extractYoutubeId(raw.youtubeId || safeUrl) : safeUrl;
+      let docId =
+        platform === 'youtube' && /^[a-zA-Z0-9_-]{11}$/.test(ytId)
+          ? ytId
+          : `vid_${nowMs.toString(36)}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+      if (usedIds.has(docId)) {
+        docId = `${docId}_${nowMs.toString(36)}_${idx}`;
+      }
+      usedIds.add(docId);
+
+      const createdAt = new Date(nowMs - idx).toISOString();
+      const item: TutorialVideo = {
+        id: docId,
+        name: (raw.name.trim() || `টিউটোরিয়াল ${idx + 1}`).slice(0, 200),
+        youtubeId: ytId,
+        videoUrl: safeUrl,
+        platform,
+        folder: cleanFolder,
+        description: '',
+        createdAt,
+      };
+      newItems.push(item);
+    }
+
+    if (newItems.length === 0) {
+      throw new Error('যোগ করার মতো কোনো বৈধ ভিডিও পাওয়া যায়নি।');
+    }
+
+    const updated = [...newItems, ...videos];
+    await syncCatalogCollection('videos', updated, 'raj_tutorial_videos');
+    if (adminAuth.currentUser) {
+      for (const item of newItems) {
+        await setDoc(doc(db, 'videos', item.id), {
+          name: item.name,
+          youtubeId: item.youtubeId,
+          videoUrl: item.videoUrl || '',
+          platform: item.platform || 'youtube',
+          folder: item.folder,
+          description: item.description || '',
+          createdAt: item.createdAt || new Date().toISOString(),
+        }).catch(() => {});
+      }
+    }
+
+    setVideos(updated);
+    setActiveDeviceVideoId(null);
+    setCurrentFilter(cleanFolder);
+    currentVideoIdRef.current = newItems[0].id;
+    setCurrentIndex(0);
+    setIsPlaying(false);
+    showToast(`“${cleanFolder}” ফোল্ডারে ${newItems.length}টি ভিডিও সফলভাবে যোগ হয়েছে!`);
   };
 
   const openEditModal = (track: TutorialVideo) => {
@@ -4599,7 +4753,7 @@ export const RajTutorial: React.FC = () => {
       : [];
     return [...deviceEntries, ...cloudEntries].filter((item) => {
       const folderName = item.folder || 'সাধারণ';
-      if (!effectiveAdminPrivilege && hiddenFolderNamesSet.has(folderName)) {
+      if (!effectiveAdminPrivilege && (item.hiddenForUsers || hiddenFolderNamesSet.has(folderName))) {
         return false;
       }
       if (currentFilter !== 'all' && folderName !== currentFilter) {
@@ -4622,6 +4776,14 @@ export const RajTutorial: React.FC = () => {
       const f = t.folder || 'সাধারণ';
       if (!map[f]) map[f] = [];
       map[f].push(t);
+    });
+    Object.values(map).forEach((list) => {
+      list.sort((a, b) =>
+        (a.name || '').localeCompare(b.name || '', undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        })
+      );
     });
     return map;
   }, [displayedTracks]);
@@ -5376,6 +5538,20 @@ export const RajTutorial: React.FC = () => {
                         </>
                       )}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExcelImportInitialFolder(
+                          currentFilter !== 'all' ? currentFilter : allVideoFolders[0] || 'সাধারণ'
+                        );
+                        setIsExcelVideoModalOpen(true);
+                      }}
+                      className="h-9 px-3 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/45 text-teal-200 text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                      title="Excel / Google Sheets লিংক বা ফাইল থেকে একাধিক YouTube ভিডিও ফোল্ডারে যোগ করুন"
+                    >
+                      <i className="fa-solid fa-file-excel"></i>
+                      <span>Excel লিংক</span>
+                    </button>
                   </>
                 )}
               </div>
@@ -5482,7 +5658,7 @@ export const RajTutorial: React.FC = () => {
                             <div className="track-left">
                               {isDevice ? (
                                 <div
-                                  className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none flex items-center justify-center ${
+                                  className={`w-28 h-[63px] sm:w-40 sm:h-[90px] rounded-xl overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none flex items-center justify-center ${
                                     isActive ? 'border-white/80 shadow-sm' : 'border-emerald-400/50'
                                   }`}
                                 >
@@ -5499,7 +5675,7 @@ export const RajTutorial: React.FC = () => {
                                 </div>
                               ) : isDriveTrack && driveThumb ? (
                                 <div
-                                  className={`w-20 h-[45px] sm:w-28 sm:h-[63px] rounded-lg overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
+                                  className={`w-28 h-[63px] sm:w-40 sm:h-[90px] rounded-xl overflow-hidden flex-shrink-0 border bg-[#10101c] relative select-none ${
                                     isActive ? 'border-white/80 shadow-sm' : 'border-amber-500/40'
                                   }`}
                                   onContextMenu={(e) => e.preventDefault()}
@@ -5594,6 +5770,34 @@ export const RajTutorial: React.FC = () => {
                               {/* Allowed for both Main Admin and Co-Admin */}
                               {effectiveAdminPrivilege && (
                                 <>
+                                  {!isDevice && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleToggleTrackVisibility(track);
+                                      }}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer shrink-0 mr-1 ${
+                                        track.hiddenForUsers
+                                          ? isActive
+                                            ? 'bg-amber-900/80 text-amber-200 border-amber-300/70 hover:bg-amber-900'
+                                            : 'bg-amber-500/20 text-amber-300 border-amber-500/45 hover:bg-amber-500/30'
+                                          : isActive
+                                            ? 'bg-emerald-950/75 text-emerald-200 border-emerald-200/70 hover:bg-emerald-950'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                                      }`}
+                                      title={
+                                        track.hiddenForUsers
+                                          ? 'বর্তমানে হাইড করা আছে — সাধারণ দর্শকরা দেখবে না (শো করতে ক্লিক করুন)'
+                                          : 'বর্তমানে শো করা আছে — সকল দর্শক দেখবে (হাইড করতে ক্লিক করুন)'
+                                      }
+                                    >
+                                      <i
+                                        className={`fa-solid ${track.hiddenForUsers ? 'fa-eye-slash' : 'fa-eye'} text-[9px]`}
+                                      ></i>
+                                      <span>{track.hiddenForUsers ? 'হাইড' : 'শো'}</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="btn-icon-action"
@@ -6952,6 +7156,22 @@ export const RajTutorial: React.FC = () => {
                     onClick={() => setAddMode('device')}
                   >
                     <i className="fa-solid fa-mobile-screen-button mr-1"></i> ডিভাইস ভিডিও
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-small"
+                    style={{
+                      background: '#2a2a40',
+                      color: '#2dd4bf',
+                      border: '1px solid rgba(45, 212, 191, 0.4)',
+                    }}
+                    onClick={() => {
+                      setExcelImportInitialFolder(modalSelectedFolder || allVideoFolders[0] || 'সাধারণ');
+                      setIsAddTrackModalOpen(false);
+                      setIsExcelVideoModalOpen(true);
+                    }}
+                  >
+                    <i className="fa-solid fa-file-excel mr-1"></i> Excel লিংক / ফাইল
                   </button>
                 </div>
               </div>
@@ -8837,6 +9057,17 @@ export const RajTutorial: React.FC = () => {
               : devicePdfFolderProgress
           }
           onNotify={showToast}
+        />
+      )}
+      {/* Admin-only Excel / Google Sheets Bulk YouTube Video Import Modal */}
+      {effectiveAdminPrivilege && (
+        <ExcelVideoImportModal
+          isOpen={isExcelVideoModalOpen}
+          onClose={() => setIsExcelVideoModalOpen(false)}
+          existingFolders={allVideoFolders}
+          initialFolder={excelImportInitialFolder || allVideoFolders[0] || 'সাধারণ'}
+          existingVideoKeysByFolder={existingVideoKeysByFolder}
+          onImport={handleImportExcelVideos}
         />
       )}
     </div>
