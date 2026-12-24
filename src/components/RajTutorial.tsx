@@ -3223,7 +3223,11 @@ export const RajTutorial: React.FC = () => {
   const loadAndPlayTrack = (index: number, autoPlay: boolean = true) => {
     if (videos.length === 0) return;
     const target = videos[index];
-    if (!effectiveAdminPrivilege && target && hiddenFolderNamesSet.has(target.folder || 'সাধারণ')) {
+    if (
+      !effectiveAdminPrivilege &&
+      target &&
+      (target.hiddenForUsers || hiddenFolderNamesSet.has(target.folder || 'সাধারণ'))
+    ) {
       return;
     }
     setActiveDeviceVideoId(null);
@@ -4788,6 +4792,49 @@ export const RajTutorial: React.FC = () => {
     return map;
   }, [displayedTracks]);
 
+  const orderedPlaylistTracks = useMemo(() => {
+    return Object.values(groupedTracks).flat();
+  }, [groupedTracks]);
+
+  const activeOrderedTrackIndex = useMemo(() => {
+    if (!currentTrack) return -1;
+    return orderedPlaylistTracks.findIndex((t) =>
+      t.isDeviceVideo ? t.id === currentTrack.id : !currentTrack.isDeviceVideo && t.id === currentTrack.id
+    );
+  }, [orderedPlaylistTracks, currentTrack]);
+
+  const playOrderedTrackAt = (targetIdx: number) => {
+    const target = orderedPlaylistTracks[targetIdx];
+    if (!target) return;
+    if (target.isDeviceVideo) {
+      loadAndPlayDeviceTrack(target.id, true);
+    } else {
+      loadAndPlayTrack(target.originalIndex, true);
+    }
+  };
+
+  const handlePlayPreviousVideo = () => {
+    if (orderedPlaylistTracks.length === 0) return;
+    if (activeOrderedTrackIndex === -1) {
+      playOrderedTrackAt(0);
+      return;
+    }
+    if (activeOrderedTrackIndex > 0) {
+      playOrderedTrackAt(activeOrderedTrackIndex - 1);
+    }
+  };
+
+  const handlePlayNextVideo = () => {
+    if (orderedPlaylistTracks.length === 0) return;
+    if (activeOrderedTrackIndex === -1) {
+      playOrderedTrackAt(0);
+      return;
+    }
+    if (activeOrderedTrackIndex < orderedPlaylistTracks.length - 1) {
+      playOrderedTrackAt(activeOrderedTrackIndex + 1);
+    }
+  };
+
   // Filtered books for Books tab (device-local PDFs are strictly included only for logged-in admin on this device)
   const displayedBooks = useMemo(() => {
     const cloudEntries = books.map((item, originalIndex) => ({ ...item, originalIndex }));
@@ -5414,6 +5461,46 @@ export const RajTutorial: React.FC = () => {
                       <span>{embedData.platformLabel}</span>
                     </div>
                   </div>
+
+                  {/* Previous / Next Video Controls */}
+                  {orderedPlaylistTracks.length > 0 && (() => {
+                    const isAtStart = activeOrderedTrackIndex === 0;
+                    const isAtEnd =
+                      activeOrderedTrackIndex !== -1 &&
+                      activeOrderedTrackIndex >= orderedPlaylistTracks.length - 1;
+                    const onlyOne = orderedPlaylistTracks.length <= 1;
+                    return (
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <button
+                          type="button"
+                          onClick={handlePlayPreviousVideo}
+                          disabled={onlyOne || isAtStart}
+                          className="flex-1 h-10 px-3 rounded-xl bg-[#1a1a2e] hover:bg-[#242442] active:scale-[0.99] border border-cyan-400/35 text-cyan-200 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title="আগের ভিডিও চালু করুন"
+                          aria-label="আগের ভিডিও"
+                        >
+                          <i className="fa-solid fa-backward-step text-sm sm:text-base"></i>
+                          <span>আগের ভিডিও</span>
+                        </button>
+                        <div className="px-2.5 h-10 rounded-xl bg-[#141424] border border-white/10 text-[11px] sm:text-xs font-bold text-zinc-300 inline-flex items-center justify-center shrink-0 tabular-nums">
+                          {activeOrderedTrackIndex >= 0
+                            ? `${activeOrderedTrackIndex + 1} / ${orderedPlaylistTracks.length}`
+                            : `0 / ${orderedPlaylistTracks.length}`}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handlePlayNextVideo}
+                          disabled={onlyOne || isAtEnd}
+                          className="flex-1 h-10 px-3 rounded-xl bg-[#1a1a2e] hover:bg-[#242442] active:scale-[0.99] border border-cyan-400/35 text-cyan-200 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title="পরের ভিডিও চালু করুন"
+                          aria-label="পরের ভিডিও"
+                        >
+                          <span>পরের ভিডিও</span>
+                          <i className="fa-solid fa-forward-step text-sm sm:text-base"></i>
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* Direct Open in Platform (Hidden for restricted Google Drive & device-local videos) */}
                   {!isDriveRestricted && !isLocalDeviceVideo && (
