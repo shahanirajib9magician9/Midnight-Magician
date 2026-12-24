@@ -3851,19 +3851,61 @@ export const RajTutorial: React.FC = () => {
   };
 
   const handleDeleteFolder = (folderItem: FolderItem) => {
-    if (!hasAdminPrivilege) return;
+    if (!effectiveAdminPrivilege) return;
+    const targetName = (folderItem.name || '').trim();
+    const cloudInFolder = videos.filter((v) => (v.folder || 'সাধারণ') === targetName);
+    const deviceInFolder = deviceVideos.filter((dv) => (dv.folder || 'সাধারণ') === targetName);
+    const totalVideosInFolder = cloudInFolder.length + deviceInFolder.length;
+
     setConfirmDialog({
-      message: `"${folderItem.name}" ফোল্ডারটি মুছে ফেলতে চান?`,
+      message:
+        totalVideosInFolder > 0
+          ? `"${targetName}" ফোল্ডারটি এবং এর ভেতরের ${totalVideosInFolder}টি ভিডিও স্থায়ীভাবে মুছে ফেলতে চান?`
+          : `"${targetName}" ফোল্ডারটি মুছে ফেলতে চান?`,
       confirmLabel: 'মুছে ফেলুন',
       onConfirm: async () => {
         try {
-          const next = folders.filter((f) => f.id !== folderItem.id);
-          await syncCatalogCollection('folders', next, 'raj_tutorial_folders_v2');
+          const nextFolders = folders.filter(
+            (f) => f.id !== folderItem.id && f.name !== targetName
+          );
+          await syncCatalogCollection('folders', nextFolders, 'raj_tutorial_folders_v2');
           if (adminAuth.currentUser) {
             await deleteDoc(doc(db, 'folders', folderItem.id)).catch(() => {});
           }
-          setFolders(next);
-          showToast(`"${folderItem.name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
+          setFolders(nextFolders);
+
+          if (cloudInFolder.length > 0) {
+            const nextVideos = videos.filter((v) => (v.folder || 'সাধারণ') !== targetName);
+            await syncCatalogCollection('videos', nextVideos, 'raj_tutorial_videos');
+            if (adminAuth.currentUser) {
+              for (const v of cloudInFolder) {
+                await deleteDoc(doc(db, 'videos', v.id)).catch(() => {});
+              }
+            }
+            setVideos(nextVideos);
+            setCurrentIndex(0);
+          }
+
+          if (deviceInFolder.length > 0) {
+            const removedIds = new Set(deviceInFolder.map((dv) => dv.id));
+            await Promise.all(
+              deviceInFolder.map((dv) => deleteDeviceVideo(dv.id).catch(() => {}))
+            );
+            setDeviceVideos((prev) => prev.filter((dv) => !removedIds.has(dv.id)));
+            if (activeDeviceVideoId && removedIds.has(activeDeviceVideoId)) {
+              setActiveDeviceVideoId(null);
+            }
+          }
+
+          if (currentFilter === targetName) {
+            setCurrentFilter('all');
+          }
+
+          showToast(
+            totalVideosInFolder > 0
+              ? `"${targetName}" ফোল্ডার ও ${totalVideosInFolder}টি ভিডিও মুছে ফেলা হয়েছে।`
+              : `"${targetName}" ফোল্ডার মুছে ফেলা হয়েছে।`
+          );
         } catch {
           showToast('ফোল্ডার মুছে ফেলতে সমস্যা হয়েছে।');
         }
@@ -5711,6 +5753,18 @@ export const RajTutorial: React.FC = () => {
                               >
                                 <i className={`fa-solid ${isFolderHidden ? 'fa-eye-slash' : 'fa-eye'} text-[9px]`}></i>
                                 <span>{isFolderHidden ? 'হাইড' : 'শো'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-action shrink-0"
+                                style={{ padding: '2px 6px', fontSize: '12px', marginLeft: '2px' }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteFolder(fItemForControls);
+                                }}
+                                title="ফোল্ডার মুছে ফেলুন"
+                              >
+                                <i className="fa-solid fa-trash text-red-400"></i>
                               </button>
                             </>
                           )}
